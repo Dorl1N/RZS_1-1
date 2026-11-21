@@ -6,6 +6,7 @@ import com.ua.boardgames.repository.BoardGameRepository;
 import com.ua.boardgames.service.mapper.BoardGameMapper;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
+import com.ua.boardgames.web.dto.BoardGameRequest;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -22,14 +23,42 @@ public class BoardGameServiceImpl implements BoardGameService {
     }
 
     @Override
-    public List<BoardGameCardDto> findAll() {
-        return repository.findAll().stream().map(mapper::toCard).toList();
+    public List<BoardGameCardDto> findAll(String genre) {
+        List<BoardGame> games = (genre == null || genre.isBlank())
+                ? repository.findAll()
+                : repository.findByGenre(genre);
+        return games.stream().map(mapper::toCard).toList();
     }
 
     @Override
     public BoardGameDetailDto findById(Long id) {
-        BoardGame game = repository.findById(id)
+        return mapper.toDetail(getExisting(id));
+    }
+
+    @Override
+    public BoardGameDetailDto create(BoardGameRequest request) {
+        BoardGame game = mapper.toDomain(request);
+        game.setId(null);   // id призначає сховище
+        return mapper.toDetail(repository.save(game));
+    }
+
+    @Override
+    public BoardGameDetailDto update(Long id, BoardGameRequest request) {
+        getExisting(id);    // 404, якщо гри немає
+        BoardGame game = mapper.toDomain(request);
+        game.setId(id);
+        return mapper.toDetail(repository.save(game));
+    }
+
+    @Override
+    public void delete(Long id) {
+        if (!repository.deleteById(id)) {
+            throw new BoardGameNotFoundException(id);
+        }
+    }
+
+    private BoardGame getExisting(Long id) {
+        return repository.findById(id)
                 .orElseThrow(() -> new BoardGameNotFoundException(id));
-        return mapper.toDetail(game);
     }
 }

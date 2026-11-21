@@ -15,7 +15,14 @@ public interface BoardGameRepository {
 
     List<BoardGame> findAll();
 
+    List<BoardGame> findByGenre(String genre);
+
     Optional<BoardGame> findById(Long id);
 
     BoardGame save(BoardGame game);
+
+    /**
+     * @return true, якщо гру було видалено; false, якщо такої не було
+     */
+    boolean deleteById(Long id);
 }

@@ -6,15 +6,20 @@ import com.ua.boardgames.repository.BoardGameRepository;
 import com.ua.boardgames.service.mapper.BoardGameMapper;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
+import com.ua.boardgames.web.dto.BoardGameRequest;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -27,15 +32,20 @@ class BoardGameServiceImplTest {
     private final BoardGameService service = new BoardGameServiceImpl(repository, mapper);
 
     private BoardGame sampleGame() {
-        return new BoardGame(1L, "Каркасон", "Hans im Glück", new BigDecimal("1150.00"),
-                2, 5, 35, 7, "/covers/carcassonne.jpg", "Опис");
+        return new BoardGame(1L, "Каркасон", "Hans im Glück", "Сімейна",
+                new BigDecimal("1150.00"), 2, 5, 35, 7, "/covers/carcassonne.jpg", "Опис");
+    }
+
+    private BoardGameRequest sampleRequest() {
+        return new BoardGameRequest("Азул", "Plan B Games", "Сімейна",
+                new BigDecimal("1450.00"), 2, 4, 45, 8, "/covers/azul.jpg", "Опис");
     }
 
     @Test
-    void findAll_mapsGamesToCards() {
+    void findAll_withoutGenre_returnsAllGames() {
         when(repository.findAll()).thenReturn(List.of(sampleGame()));
 
-        List<BoardGameCardDto> cards = service.findAll();
+        List<BoardGameCardDto> cards = service.findAll(null);
 
         assertThat(cards).hasSize(1);
         BoardGameCardDto card = cards.get(0);
@@ -43,6 +53,25 @@ class BoardGameServiceImplTest {
         assertThat(card.title()).isEqualTo("Каркасон");
         assertThat(card.publisher()).isEqualTo("Hans im Glück");
         assertThat(card.coverUrl()).isEqualTo("/covers/carcassonne.jpg");
+        verify(repository, never()).findByGenre(any());
+    }
+
+    @Test
+    void findAll_withBlankGenre_returnsAllGames() {
+        when(repository.findAll()).thenReturn(List.of(sampleGame()));
+
+        assertThat(service.findAll("  ")).hasSize(1);
+        verify(repository, never()).findByGenre(any());
+    }
+
+    @Test
+    void findAll_withGenre_filtersThroughRepository() {
+        when(repository.findByGenre("Сімейна")).thenReturn(List.of(sampleGame()));
+
+        List<BoardGameCardDto> cards = service.findAll("Сімейна");
+
+        assertThat(cards).extracting(BoardGameCardDto::title).containsExactly("Каркасон");
+        verify(repository, never()).findAll();
     }
 
     @Test
@@ -52,6 +81,7 @@ class BoardGameServiceImplTest {
         BoardGameDetailDto detail = service.findById(1L);
 
         assertThat(detail.id()).isEqualTo(1L);
+        assertThat(detail.genre()).isEqualTo("Сімейна");
         assertThat(detail.minPlayers()).isEqualTo(2);
         assertThat(detail.maxPlayers()).isEqualTo(5);
         assertThat(detail.playTimeMinutes()).isEqualTo(35);
@@ -64,6 +94,62 @@ class BoardGameServiceImplTest {
         when(repository.findById(999L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.findById(999L))
+                .isInstanceOf(BoardGameNotFoundException.class);
+    }
+
+    @Test
+    void create_savesWithoutIdAndReturnsDetail() {
+        List<Long> idsPassedToSave = new ArrayList<>();
+        when(repository.save(any())).thenAnswer(inv -> {
+            BoardGame g = inv.getArgument(0);
+            idsPassedToSave.add(g.getId());
+            g.setId(6L);   // як це робить сховище
+            return g;
+        });
+
+        BoardGameDetailDto created = service.create(sampleRequest());
+
+        assertThat(idsPassedToSave).containsExactly((Long) null);
+        assertThat(created.id()).isEqualTo(6L);
+        assertThat(created.title()).isEqualTo("Азул");
+        assertThat(created.genre()).isEqualTo("Сімейна");
+    }
+
+    @Test
+    void update_replacesExistingGame() {
+        when(repository.findById(1L)).thenReturn(Optional.of(sampleGame()));
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        BoardGameDetailDto updated = service.update(1L, sampleRequest());
+
+        assertThat(updated.id()).isEqualTo(1L);
+        assertThat(updated.title()).isEqualTo("Азул");
+        assertThat(updated.price()).isEqualByComparingTo("1450.00");
+    }
+
+    @Test
+    void update_throwsWhenNotFound() {
+        when(repository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(999L, sampleRequest()))
+                .isInstanceOf(BoardGameNotFoundException.class);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void delete_removesExistingGame() {
+        when(repository.deleteById(2L)).thenReturn(true);
+
+        service.delete(2L);
+
+        verify(repository).deleteById(2L);
+    }
+
+    @Test
+    void delete_throwsWhenNotFound() {
+        when(repository.deleteById(999L)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.delete(999L))
                 .isInstanceOf(BoardGameNotFoundException.class);
     }
 }

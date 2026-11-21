@@ -3,7 +3,7 @@ package com.ua.boardgames.repository;
 import com.ua.boardgames.domain.BoardGame;
 import org.springframework.stereotype.Repository;
 
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -12,18 +12,29 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Реалізація сховища в пам'яті (ConcurrentHashMap + лічильник id).
+ * Дані живуть лише до перезапуску застосунку.
  */
 @Repository
 public class InMemoryBoardGameRepository implements BoardGameRepository {
+
+    private static final Comparator<BoardGame> BY_ID = Comparator.comparing(BoardGame::getId);
 
     private final Map<Long, BoardGame> storage = new ConcurrentHashMap<>();
     private final AtomicLong sequence = new AtomicLong(0);
 
     @Override
     public List<BoardGame> findAll() {
-        List<BoardGame> games = new ArrayList<>(storage.values());
-        games.sort((a, b) -> Long.compare(a.getId(), b.getId()));
-        return games;
+        return storage.values().stream()
+                .sorted(BY_ID)
+                .toList();
+    }
+
+    @Override
+    public List<BoardGame> findByGenre(String genre) {
+        return storage.values().stream()
+                .filter(g -> genre.equalsIgnoreCase(g.getGenre()))
+                .sorted(BY_ID)
+                .toList();
     }
 
     @Override
@@ -38,5 +49,10 @@ public class InMemoryBoardGameRepository implements BoardGameRepository {
         }
         storage.put(game.getId(), game);
         return game;
+    }
+
+    @Override
+    public boolean deleteById(Long id) {
+        return storage.remove(id) != null;
     }
 }

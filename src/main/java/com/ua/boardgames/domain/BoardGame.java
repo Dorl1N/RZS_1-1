@@ -13,6 +13,7 @@ public class BoardGame {
     private Long id;
     private String title;
     private String publisher;
+    private String genre;          // жанр (для фільтра: Стратегія, Сімейна, Вечірня…)
     private BigDecimal price;
     private Integer minPlayers;
     private Integer maxPlayers;
@@ -24,12 +25,13 @@ public class BoardGame {
     public BoardGame() {
     }
 
-    public BoardGame(Long id, String title, String publisher, BigDecimal price,
+    public BoardGame(Long id, String title, String publisher, String genre, BigDecimal price,
                      Integer minPlayers, Integer maxPlayers, Integer playTimeMinutes,
                      Integer minAge, String coverUrl, String description) {
         this.id = id;
         this.title = title;
         this.publisher = publisher;
+        this.genre = genre;
         this.price = price;
         this.minPlayers = minPlayers;
         this.maxPlayers = maxPlayers;
@@ -61,6 +63,14 @@ public class BoardGame {
 
     public void setPublisher(String publisher) {
         this.publisher = publisher;
+    }
+
+    public String getGenre() {
+        return genre;
+    }
+
+    public void setGenre(String genre) {
+        this.genre = genre;
     }
 
     public BigDecimal getPrice() {
