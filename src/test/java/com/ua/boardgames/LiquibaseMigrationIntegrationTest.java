@@ -32,7 +32,29 @@ class LiquibaseMigrationIntegrationTest extends AbstractIntegrationTest {
                 "002-seed-board-games",
                 "003-create-quick-games-view",
                 "003-create-count-games-by-genre-function",
-                "004-fts-search-vector");
+                "004-fts-search-vector",
+                "005-publishers");
+    }
+
+    @Test
+    void publishersMigration_replacesTextColumnWithForeignKey() {
+        List<String> publisherColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_name = 'board_games' AND column_name LIKE 'publisher%'",
+                String.class);
+        Integer foreignKeys = jdbc.queryForObject(
+                "SELECT count(*) FROM information_schema.table_constraints "
+                        + "WHERE table_name = 'board_games' AND constraint_name = 'fk_board_games_publisher' "
+                        + "AND constraint_type = 'FOREIGN KEY'",
+                Integer.class);
+        // seed-видавці на місці: таблицю publishers тести не чистять (лише ігри)
+        Integer seededPublishers = jdbc.queryForObject(
+                "SELECT count(*) FROM publishers WHERE name IN ('KOSMOS', 'Libellud', 'Hans im Glück')",
+                Integer.class);
+
+        assertThat(publisherColumns).containsExactly("publisher_id");   // старої колонки publisher немає
+        assertThat(foreignKeys).isEqualTo(1);
+        assertThat(seededPublishers).isEqualTo(3);
     }
 
     @Test

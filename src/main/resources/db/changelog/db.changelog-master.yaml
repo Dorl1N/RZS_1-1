@@ -16,3 +16,5 @@ databaseChangeLog:
       file: db/changelog/changes/003-quick-games-view-and-count-function.yaml
   - include:
       file: db/changelog/changes/004-fts-search-vector.yaml
+  - include:
+      file: db/changelog/changes/005-publishers.yaml

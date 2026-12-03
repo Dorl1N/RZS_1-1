@@ -10,12 +10,26 @@ import com.ua.boardgames.web.dto.BoardGameRequest;
 import com.ua.boardgames.web.dto.GenreCountDto;
 import com.ua.boardgames.web.dto.PageDto;
 import com.ua.boardgames.web.dto.QuickGameDto;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+/**
+ * Транзакції (з 2.5). Видавець гри — LAZY-зв'язок, а open-in-view вимкнено, тож маппер мусить
+ * читати видавця, поки сесія Hibernate ще відкрита, тобто всередині методу сервісу. Тому весь
+ * сервіс працює в транзакції: readOnly для читання, звичайна для create/update/delete
+ * (там і пошук-або-створення видавця, і збереження гри йдуть в одній транзакції).
+ * Без цього getPublisher().getName() у маппері кинув би LazyInitializationException.
+ *
+ * Під профілем inmemory менеджера транзакцій немає, і Spring Boot не вмикає обробку
+ * {@code @Transactional}: анотації просто ігноруються.
+ */
 @Service
+@Transactional(readOnly = true)
 public class BoardGameServiceImpl implements BoardGameService {
 
     private final BoardGameRepository repository;
@@ -37,7 +51,22 @@ public class BoardGameServiceImpl implements BoardGameService {
     @Override
     public PageDto<BoardGameCardDto> findPage(String genre, Integer players, Pageable pageable) {
         String genreFilter = (genre == null || genre.isBlank()) ? null : genre.trim();
-        return mapper.toCardPage(repository.findPage(genreFilter, players, pageable));
+        return mapper.toCardPage(repository.findPage(genreFilter, players, sortPublisherByName(pageable)));
+    }
+
+    /**
+     * У API поле publisher — назва видавця, тож ?sort=publisher має сортувати за назвою.
+     * У сутності ж publisher — зв'язок, і сортування за ним дало б порядок за publisher_id.
+     * Тому перекладаємо publisher → publisher.name. Інші поля лишаються як є.
+     */
+    private static Pageable sortPublisherByName(Pageable pageable) {
+        if (pageable.isUnpaged() || pageable.getSort().getOrderFor("publisher") == null) {
+            return pageable;
+        }
+        Sort sort = Sort.by(pageable.getSort().stream()
+                .map(o -> o.getProperty().equals("publisher") ? o.withProperty("publisher.name") : o)
+                .toList());
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort);
     }
 
     @Override
@@ -64,6 +93,7 @@ public class BoardGameServiceImpl implements BoardGameService {
     }
 
     @Override
+    @Transactional
     public BoardGameDetailDto create(BoardGameRequest request) {
         BoardGame game = mapper.toDomain(request);
         game.setId(null);   // id призначає сховище
@@ -71,6 +101,7 @@ public class BoardGameServiceImpl implements BoardGameService {
     }
 
     @Override
+    @Transactional
     public BoardGameDetailDto update(Long id, BoardGameRequest request) {
         getExisting(id);    // 404, якщо гри немає
         BoardGame game = mapper.toDomain(request);
@@ -79,6 +110,7 @@ public class BoardGameServiceImpl implements BoardGameService {
     }
 
     @Override
+    @Transactional
     public void delete(Long id) {
         if (!repository.deleteById(id)) {
             throw new BoardGameNotFoundException(id);

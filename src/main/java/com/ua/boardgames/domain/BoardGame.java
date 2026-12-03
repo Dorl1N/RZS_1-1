@@ -2,9 +2,12 @@ package com.ua.boardgames.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
@@ -19,6 +22,8 @@ import java.math.BigDecimal;
  * Імена колонок Spring Boot виводить сам: camelCase → snake_case
  * (minPlayers → min_players, coverUrl → cover_url). Таблицю створює міграція
  * 001-create-board-games.yaml, а Hibernate (ddl-auto=validate) лише звіряє її з цим класом.
+ *
+ * З 2.5 видавець — окрема сутність {@link Publisher} (міграція 005), а не рядок.
  */
 @Entity
 @Table(name = "board_games")
@@ -31,7 +36,18 @@ public class BoardGame {
     @Column(nullable = false)
     private String title;
 
-    private String publisher;
+    /**
+     * Зв'язок «багато ігор → один видавець» через зовнішній ключ publisher_id.
+     *
+     * LAZY: при завантаженні гри Hibernate не читає таблицю publishers, а кладе в це поле
+     * проксі (заглушку з одним лише id). Рядок видавця читається окремим SELECT, коли код
+     * уперше звернеться до його даних (getPublisher().getName()). Для переліку з N ігор
+     * це і є проблема N+1. Її прибирає {@code @EntityGraph(attributePaths = "publisher")}
+     * у {@code BoardGameJpaRepository}: видавця підтягує той самий запит через JOIN.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "publisher_id")
+    private Publisher publisher;
 
     private String genre;          // жанр (для фільтра: Стратегія, Сімейна, Вечірня…)
 
@@ -51,7 +67,7 @@ public class BoardGame {
     public BoardGame() {
     }
 
-    public BoardGame(Long id, String title, String publisher, String genre, BigDecimal price,
+    public BoardGame(Long id, String title, Publisher publisher, String genre, BigDecimal price,
                      Integer minPlayers, Integer maxPlayers, Integer playTimeMinutes,
                      Integer minAge, String coverUrl, String description) {
         this.id = id;
@@ -83,11 +99,11 @@ public class BoardGame {
         this.title = title;
     }
 
-    public String getPublisher() {
+    public Publisher getPublisher() {
         return publisher;
     }
 
-    public void setPublisher(String publisher) {
+    public void setPublisher(Publisher publisher) {
         this.publisher = publisher;
     }
 

@@ -1,6 +1,7 @@
 package com.ua.boardgames.service;
 
 import com.ua.boardgames.domain.BoardGame;
+import com.ua.boardgames.domain.Publisher;
 import com.ua.boardgames.exception.BoardGameNotFoundException;
 import com.ua.boardgames.repository.BoardGameRepository;
 import com.ua.boardgames.service.mapper.BoardGameMapper;
@@ -40,7 +41,7 @@ class BoardGameServiceImplTest {
     private final BoardGameService service = new BoardGameServiceImpl(repository, mapper);
 
     private BoardGame sampleGame() {
-        return new BoardGame(1L, "Каркасон", "Hans im Glück", "Сімейна",
+        return new BoardGame(1L, "Каркасон", new Publisher("Hans im Glück"), "Сімейна",
                 new BigDecimal("1150.00"), 2, 5, 35, 7, "/covers/carcassonne.jpg", "Опис");
     }
 
@@ -177,6 +178,17 @@ class BoardGameServiceImplTest {
         assertThat(page.size()).isEqualTo(2);
         assertThat(page.totalElements()).isEqualTo(5);
         assertThat(page.totalPages()).isEqualTo(3);
+    }
+
+    @Test
+    void findPage_sortByPublisherMeansByPublisherName() {
+        Pageable byPublisher = PageRequest.of(1, 5, Sort.by(Sort.Direction.DESC, "publisher").and(Sort.by("id")));
+        Pageable expected = PageRequest.of(1, 5, Sort.by(Sort.Direction.DESC, "publisher.name").and(Sort.by("id")));
+        when(repository.findPage(null, null, expected)).thenReturn(Page.empty(expected));
+
+        service.findPage(null, null, byPublisher);
+
+        verify(repository).findPage(null, null, expected);
     }
 
     @Test

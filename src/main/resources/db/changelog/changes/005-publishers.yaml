@@ -1,0 +1,98 @@
+# Зміна 005 — видавці в окремій таблиці (зв'язок board_games → publishers, @ManyToOne).
+#
+# Раніше видавець був просто рядком у board_games.publisher. Тепер це окрема сутність
+# Publisher, а гра посилається на неї зовнішнім ключем publisher_id. Так в одного видавця
+# може бути багато ігор, і назва видавця зберігається один раз.
+#
+# Це міграція і схеми, і ДАНИХ: наявні 25 ігор не втрачають видавця.
+#   1) таблиця publishers;
+#   2) у неї переносимо всі різні назви з board_games.publisher (20 видавців);
+#   3) нова колонка board_games.publisher_id заповнюється за назвою;
+#   4) зовнішній ключ та індекс по ньому;
+#   5) стару текстову колонку прибираємо.
+# publisher_id лишається nullable, як і старий publisher: гра без видавця допустима.
+databaseChangeLog:
+  - changeSet:
+      id: 005-publishers
+      author: boardgames
+      changes:
+        - createTable:
+            tableName: publishers
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: name
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uq_publishers_name
+
+        - sql:
+            sql: >-
+              INSERT INTO publishers (name)
+              SELECT DISTINCT publisher FROM board_games
+              WHERE publisher IS NOT NULL
+              ORDER BY publisher
+
+        - addColumn:
+            tableName: board_games
+            columns:
+              - column:
+                  name: publisher_id
+                  type: bigint
+
+        - sql:
+            sql: >-
+              UPDATE board_games g
+              SET publisher_id = p.id
+              FROM publishers p
+              WHERE p.name = g.publisher
+
+        - addForeignKeyConstraint:
+            constraintName: fk_board_games_publisher
+            baseTableName: board_games
+            baseColumnNames: publisher_id
+            referencedTableName: publishers
+            referencedColumnNames: id
+
+        # PostgreSQL не створює індекс для зовнішнього ключа сам; без нього пошук ігор
+        # видавця й видалення видавця перебирали б усю таблицю
+        - createIndex:
+            indexName: idx_board_games_publisher_id
+            tableName: board_games
+            columns:
+              - column:
+                  name: publisher_id
+
+        - dropColumn:
+            tableName: board_games
+            columnName: publisher
+      rollback:
+        - addColumn:
+            tableName: board_games
+            columns:
+              - column:
+                  name: publisher
+                  type: varchar(255)
+        - sql:
+            sql: >-
+              UPDATE board_games g SET publisher = p.name
+              FROM publishers p WHERE p.id = g.publisher_id
+        - dropIndex:
+            indexName: idx_board_games_publisher_id
+            tableName: board_games
+        - dropForeignKeyConstraint:
+            baseTableName: board_games
+            constraintName: fk_board_games_publisher
+        - dropColumn:
+            tableName: board_games
+            columnName: publisher_id
+        - dropTable:
+            tableName: publishers

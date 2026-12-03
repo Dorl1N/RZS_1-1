@@ -1,10 +1,14 @@
 # Приклади запитів (практичне 2.5)
 
 Нижче — справжні відповіді застосунку на **чистій** БД. На ній Liquibase створює таблицю
-`board_games`, вставляє 25 стартових ігор і додає повнотекстовий пошук (міграція 004).
+`board_games`, вставляє 25 стартових ігор, додає повнотекстовий пошук (міграція 004) і виносить
+видавців в окрему таблицю (міграція 005).
 
-Нове на 2.5 — **розділ 4, повнотекстовий пошук**. Пагінація (розділ 1), сортування (2) і
-фільтри (3) лишилися з 2.3.
+Нове на 2.5:
+- **розділ 4** — повнотекстовий пошук;
+- **розділ 5** — проблема N+1 у логах SQL і як її прибрано.
+
+Пагінація (розділ 1), сортування (2) і фільтри (3) лишилися з 2.3.
 
 ```bash
 docker compose up -d          # PostgreSQL 16 на localhost:5433
@@ -199,7 +203,8 @@ curl -G "http://localhost:8080/api/games" --data-urlencode "genre=Для дво�
 - **тригер** `BEFORE INSERT OR UPDATE OF title, genre, description`, що перераховує вектор.
 
 Запит — нативний SQL: `search_vector @@ plainto_tsquery('simple', :q)`, сортування за
-`ts_rank(...) DESC, id`.
+`ts_rank(...) DESC, id`. Він повертає `id` ігор, а самі ігри разом із видавцями дочитує другий
+запит (див. розділ 5, N+1).
 
 ### Пошук за одним словом, найрелевантніші першими
 
@@ -296,7 +301,116 @@ curl -G "http://localhost:8080/api/games/page" --data-urlencode "genre=Кооп�
 
 Результат: `totalElements: 3` — Ханабі (390.00), Екіпаж (490.00), Містеріум (1690.00).
 
-## 5. SQL-view `quick_games` (ігри до 30 хвилин)
+## 5. Проблема N+1 у логах SQL і як її прибрано
+
+Міграція `005-publishers.yaml` винесла видавця в окрему таблицю `publishers`. У ній 20 видавців,
+перенесених із колишньої текстової колонки. Гра посилається на видавця через `publisher_id`
+(зовнішній ключ), а в коді це поле `@ManyToOne(fetch = LAZY) Publisher publisher`. API не змінився:
+у JSON `publisher` і далі рядок із назвою.
+
+Логи нижче — справжні. SQL-запити Hibernate видно, якщо запустити застосунок так:
+
+```bash
+java -jar target/boardgames-0.0.1-SNAPSHOT.jar --logging.level.org.hibernate.SQL=debug
+# або: ./mvnw spring-boot:run -Dspring-boot.run.arguments=--logging.level.org.hibernate.SQL=debug
+```
+
+### До: `@EntityGraph` немає — 1 + 1 + 10 = 12 запитів на одну сторінку
+
+```bash
+curl "http://localhost:8080/api/games/page?page=0&size=10"
+```
+
+```
+select bg1_0.id,bg1_0.cover_url,bg1_0.description,bg1_0.genre,bg1_0.max_players,bg1_0.min_age,bg1_0.min_players,bg1_0.play_time_minutes,bg1_0.price,bg1_0.publisher_id,bg1_0.title from board_games bg1_0 where (? is null or lower(bg1_0.genre)=lower(cast(? as varchar))) and (? is null or (bg1_0.min_players<=? and bg1_0.max_players>=?)) order by bg1_0.id fetch first ? rows only
+select count(bg1_0.id) from board_games bg1_0 where (? is null or lower(bg1_0.genre)=lower(cast(? as varchar))) and (? is null or (bg1_0.min_players<=? and bg1_0.max_players>=?))
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.id=?
+```
+
+- **Перший запит** («1») читає лише `board_games`: замість видавця в ньому тільки `publisher_id`.
+  Тому `publisher` у кожній грі — LAZY-проксі, у якого відомий лише id.
+- Другий — `count` для `totalElements`. Він потрібен пагінації й до N+1 не належить.
+- Далі **N = 10** однакових `SELECT … FROM publishers WHERE id=?`. Маппер кладе в картку
+  `game.getPublisher().getName()`, і кожен проксі довантажується окремим запитом.
+  На сторінці 0 всі 10 видавців різні. Якби двоє збігалися, запитів було б менше: вдруге
+  Hibernate бере вже завантаженого видавця з persistence context.
+
+Те саме було з пошуком (`SELECT * FROM board_games WHERE search_vector @@ …`, а потім 5 запитів до
+`publishers` на 5 знайдених ігор) і з `GET /api/games/1` (2 запити замість одного).
+
+### Після: `@EntityGraph(attributePaths = "publisher")` — 2 запити
+
+```java
+@EntityGraph(attributePaths = "publisher")
+@Query(value = "SELECT g FROM BoardGame g LEFT JOIN g.publisher p WHERE …", countQuery = "…")
+Page<BoardGame> findPage(String genre, Integer players, Pageable pageable);
+```
+
+`"publisher"` — назва **поля** `private Publisher publisher;` у класі `BoardGame`. Hibernate підтягує
+видавця тим самим запитом через `LEFT JOIN`:
+
+```
+select bg1_0.id,bg1_0.cover_url,bg1_0.description,bg1_0.genre,bg1_0.max_players,bg1_0.min_age,bg1_0.min_players,bg1_0.play_time_minutes,bg1_0.price,p1_0.id,p1_0.name,bg1_0.title from board_games bg1_0 left join publishers p1_0 on p1_0.id=bg1_0.publisher_id where (? is null or lower(bg1_0.genre)=lower(cast(? as varchar))) and (? is null or (bg1_0.min_players<=? and bg1_0.max_players>=?)) order by bg1_0.id fetch first ? rows only
+select count(bg1_0.id) from board_games bg1_0 where (? is null or lower(bg1_0.genre)=lower(cast(? as varchar))) and (? is null or (bg1_0.min_players<=? and bg1_0.max_players>=?))
+```
+
+Тепер у `select` є `p1_0.id, p1_0.name`, і жодного окремого запиту до `publishers` немає. `count` лишився
+без JOIN. Відповідь та сама, що й до виправлення:
+
+```json
+["Hans im Glück","KOSMOS","Libellud","Czech Games Edition","Days of Wonder","Plan B Games","Z-Man Games","FryxGames","Stonemaier Games","Repos Production"]
+```
+
+| Запит | До | Після |
+|---|---|---|
+| `GET /api/games/page?size=10` | 12 (сторінка + count + 10 видавців) | **2** (сторінка з JOIN + count) |
+| `GET /api/games/search?q=кооперативна` | 6 (пошук + 5 видавців) | **2** (FTS → id, потім ігри з JOIN) |
+| `GET /api/games/1` | 2 | **1** |
+
+**Пошук.** На нативний запит `@EntityGraph` не діє, тож пошук розбито на два кроки. Нативний FTS
+повертає лише `id` у порядку `ts_rank`, а `findByIdIn(ids)` з `@EntityGraph` дочитує ігри з
+видавцями (`… left join publishers … where bg1_0.id in (?,?,?,?,?)`). Порядок релевантності
+відновлюється в Java. Виходить 2 запити за будь-якої кількості знайдених ігор.
+
+Кількість запитів перевіряють і тести (`BoardGameJpaRepositoryDataJpaTest`, статистика Hibernate):
+- успадкований `findAll(Pageable)` без графа дає `1 + 3` запити на 3 ігри різних видавців;
+- `findPage` дає `1`;
+- `findById` дає `1`;
+- пошук дає `2`.
+
+### Сортування за видавцем: `?sort=publisher`
+
+У JSON `publisher` — назва, тож і сортувати треба за назвою. Сервіс перекладає `publisher` на
+`publisher.name`:
+
+```bash
+curl "http://localhost:8080/api/games/page?size=5&sort=publisher&sort=id"
+```
+
+```
+… from board_games bg1_0 left join publishers p1_0 on p1_0.id=bg1_0.publisher_id where … order by p1_0.name,bg1_0.id fetch first ? rows only
+```
+
+```json
+[{"title":"Кінгдоміно","publisher":"Blue Orange"},{"title":"Ханабі","publisher":"Cocktail Games"},{"title":"Кодові імена","publisher":"Czech Games Edition"},{"title":"Квиток на потяг: Європа","publisher":"Days of Wonder"},{"title":"Дюна: Імперія","publisher":"Dire Wolf"}]
+```
+
+> Навіщо в JPQL `LEFT JOIN g.publisher p`, хоча `p` ніде не вжито. Без нього Spring Data дописує
+> `ORDER BY g.publisher.name`, і Hibernate робить із цього неявний **INNER** JOIN. Тоді гра без видавця
+> зникає зі сторінки: тест `findPage_sortsByPublisherName_keepingGamesWithoutPublisher` саме так і
+> падав. З явним `LEFT JOIN` Hibernate використовує його і для сортування, і для `@EntityGraph`, тож у
+> SQL один `left join`.
+
+## 6. SQL-view `quick_games` (ігри до 30 хвилин)
 
 View створює міграція `003`, а застосунок читає його нативним запитом.
 
@@ -322,7 +436,7 @@ curl "http://localhost:8080/api/games/quick"
 ]
 ```
 
-## 6. Збережена функція `count_games_by_genre`
+## 7. Збережена функція `count_games_by_genre`
 
 ```bash
 curl -G "http://localhost:8080/api/games/count" --data-urlencode "genre=Стратегія"
@@ -340,7 +454,7 @@ curl -G "http://localhost:8080/api/games/count" --data-urlencode "genre=кооп
 {"genre":"кооперативна","count":4}
 ```
 
-## 7. CRUD тепер працює з PostgreSQL
+## 8. CRUD тепер працює з PostgreSQL
 
 ### Створити: 201, id = 26
 
@@ -376,7 +490,7 @@ curl -i -X PUT http://localhost:8080/api/games/26 \
   -H "Content-Type: application/json" \
   -d '{
     "title": "Кланк! У космосі",
-    "publisher": "Dire Wolf",
+    "publisher": "Renegade Game Studios",
     "genre": "Стратегія",
     "price": 1990.00,
     "minPlayers": 2,
@@ -390,10 +504,38 @@ curl -i -X PUT http://localhost:8080/api/games/26 \
 
 ```
 HTTP/1.1 200
-{"id":26,"title":"Кланк! У космосі","publisher":"Dire Wolf","genre":"Стратегія","price":1990.00,"minPlayers":2,"maxPlayers":4,"playTimeMinutes":60,"minAge":12,"coverUrl":"/covers/clank-in-space.jpg","description":"Космічна версія: пробирайтесь на корабель лорда Еракса."}
+{"id":26,"title":"Кланк! У космосі","publisher":"Renegade Game Studios","genre":"Стратегія","price":1990.00,"minPlayers":2,"maxPlayers":4,"playTimeMinutes":60,"minAge":12,"coverUrl":"/covers/clank-in-space.jpg","description":"Космічна версія: пробирайтесь на корабель лорда Еракса."}
 ```
 
 `PUT /api/games/999` повертає `404`.
+
+### Видавець: знайти за назвою або створити
+
+У запиті `publisher` — рядок. Перед збереженням адаптер шукає видавця з такою назвою, а якщо його
+немає — створює. Лог SQL:
+
+```
+-- POST, «Dire Wolf» уже є в publishers (видавець «Дюна: Імперія»):
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.name=?
+insert into board_games (cover_url,description,genre,max_players,min_age,min_players,play_time_minutes,price,publisher_id,title) values (?,?,?,?,?,?,?,?,?,?)
+
+-- PUT, «Renegade Game Studios» ще немає:
+select bg1_0.id, … ,p1_0.id,p1_0.name,bg1_0.title from board_games bg1_0 left join publishers p1_0 on p1_0.id=bg1_0.publisher_id where bg1_0.id=?
+select p1_0.id,p1_0.name from publishers p1_0 where p1_0.name=?
+insert into publishers (name) values (?)
+update board_games set cover_url=?,description=?,genre=?,max_players=?,min_age=?,min_players=?,play_time_minutes=?,price=?,publisher_id=?,title=? where id=?
+```
+
+```
+boardgames=# SELECT g.id, g.title, p.id AS publisher_id, p.name AS publisher
+             FROM board_games g LEFT JOIN publishers p ON p.id = g.publisher_id WHERE g.id IN (23, 26);
+ id |      title       | publisher_id |       publisher
+----+------------------+--------------+-----------------------
+ 23 | Дюна: Імперія    |            5 | Dire Wolf
+ 26 | Кланк! У космосі |           21 | Renegade Game Studios
+```
+
+Обидві «Dire Wolf»-гри посилаються на одного видавця, а «Renegade Game Studios» став 21-м.
 
 ### Видалити: 204, потім 404
 
@@ -403,7 +545,7 @@ curl -i http://localhost:8080/api/games/26             # 404
 curl -i -X DELETE http://localhost:8080/api/games/26   # 404
 ```
 
-## 8. Дані в БД через `psql`
+## 9. Дані в БД через `psql`
 
 ```bash
 docker exec -it boardgames-2-5-postgres psql -U boardgames -d boardgames
@@ -417,6 +559,7 @@ boardgames=# \dt
  public | board_games           | table | boardgames
  public | databasechangelog     | table | boardgames
  public | databasechangeloglock | table | boardgames
+ public | publishers            | table | boardgames
 
 boardgames=# \dv
             List of relations
@@ -432,11 +575,30 @@ boardgames=# SELECT id, author, filename FROM databasechangelog ORDER BY orderex
  003-create-quick-games-view              | boardgames | db/changelog/changes/003-quick-games-view-and-count-function.yaml
  003-create-count-games-by-genre-function | boardgames | db/changelog/changes/003-quick-games-view-and-count-function.yaml
  004-fts-search-vector                    | boardgames | db/changelog/changes/004-fts-search-vector.yaml
+ 005-publishers                           | boardgames | db/changelog/changes/005-publishers.yaml
 
 boardgames=# SELECT count(*) FROM board_games;
  count
 -------
     25
+
+boardgames=# SELECT count(*) AS games, count(publisher_id) AS with_publisher FROM board_games;
+ games | with_publisher
+-------+----------------
+    25 |             25
+
+boardgames=# SELECT count(*) FROM publishers;
+ count
+-------
+    20
+
+boardgames=# SELECT g.id, g.title, p.name AS publisher
+             FROM board_games g LEFT JOIN publishers p ON p.id = g.publisher_id ORDER BY g.id LIMIT 3;
+ id |    title     |   publisher
+----+--------------+---------------
+  1 | Каркасон     | Hans im Glück
+  2 | Колонізатори | KOSMOS
+  3 | Діксіт       | Libellud
 
 boardgames=# SELECT * FROM quick_games ORDER BY play_time_minutes, title LIMIT 3;
  id |       title       |  genre  | play_time_minutes | price
@@ -451,22 +613,22 @@ boardgames=# SELECT count_games_by_genre('Вечірня');
                     6
 ```
 
-## 9. Дані переживають перезапуск
+## 10. Дані переживають перезапуск
 
 1. Створіть гру через `POST` (у прикладі вона отримала `id = 27`).
 2. Зупиніть застосунок (Ctrl+C) і запустіть знову.
 3. `curl http://localhost:8080/api/games/27` повертає ту саму гру:
    `{"id":27,"title":"Азул: Вітражі Синтри",...}`.
 
-У лозі другого запуску Liquibase нічого не застосовує повторно: усі 5 changeSet'ів уже записані в
+У лозі другого запуску Liquibase нічого не застосовує повторно: усі 6 changeSet'ів уже записані в
 `DATABASECHANGELOG`.
 
 ```
 Run:                          0
-Previously run:               5
+Previously run:               6
 ```
 
-## 10. Той самий застосунок без БД (профіль `inmemory`)
+## 11. Той самий застосунок без БД (профіль `inmemory`)
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=inmemory

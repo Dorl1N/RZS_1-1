@@ -2,7 +2,9 @@ package com.ua.boardgames.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ua.boardgames.AbstractIntegrationTest;
+import com.ua.boardgames.domain.Publisher;
 import com.ua.boardgames.repository.BoardGameRepository;
+import com.ua.boardgames.repository.jpa.PublisherJpaRepository;
 import com.ua.boardgames.web.dto.BoardGameRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +16,8 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -41,6 +45,9 @@ class BoardGameApiIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     private BoardGameRepository repository;
 
+    @Autowired
+    private PublisherJpaRepository publishers;
+
     @BeforeEach
     void clearDatabase() {
         repository.deleteAll();
@@ -59,6 +66,36 @@ class BoardGameApiIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return objectMapper.readTree(body).get("id").asLong();
+    }
+
+    /** Створює гру вказаного видавця (null — без видавця). */
+    private void givenGameBy(String title, String publisher) throws Exception {
+        BoardGameRequest r = new BoardGameRequest(title, publisher, "Сімейна", new BigDecimal("1000.00"),
+                2, 4, 30, 8, "/covers/test.jpg", "Опис");
+        mockMvc.perform(post("/api/games")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.publisher").value(publisher));
+    }
+
+    @Test
+    void create_reusesPublisherByName_andSortByPublisherMeansByName() throws Exception {
+        givenGameBy("Б-гра", "Ялинка");
+        givenGameBy("Без видавця", null);
+        givenGameBy("А-гра", "Абрикос");
+        givenGameBy("В-гра", "Абрикос");
+
+        // ?sort=publisher → за назвою видавця (сервіс перекладає на publisher.name), далі за id;
+        // гра без видавця лишається в переліку й іде в кінець
+        mockMvc.perform(get("/api/games/page").param("sort", "publisher").param("sort", "id"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(4))
+                .andExpect(jsonPath("$.content[*].title").value(contains("А-гра", "В-гра", "Б-гра", "Без видавця")))
+                .andExpect(jsonPath("$.content[*].publisher").value(contains("Абрикос", "Абрикос", "Ялинка", null)));
+
+        // дві гри «Абрикос» посилаються на одного видавця, а не на двох однакових
+        assertThat(publishers.findAll()).extracting(Publisher::getName).containsOnlyOnce("Абрикос");
     }
 
     @Test

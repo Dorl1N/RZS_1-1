@@ -2,6 +2,7 @@ package com.ua.boardgames.repository;
 
 import com.ua.boardgames.domain.BoardGame;
 import org.springframework.beans.BeanWrapperImpl;
+import org.springframework.beans.NullValueInNestedPathException;
 import org.springframework.context.annotation.Profile;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -78,7 +79,7 @@ public class InMemoryBoardGameRepository implements BoardGameRepository {
         Comparator<BoardGame> result = null;
         for (Sort.Order order : sort) {
             Comparator<BoardGame> byProperty = Comparator.comparing(
-                    g -> (Comparable) new BeanWrapperImpl(g).getPropertyValue(order.getProperty()),
+                    g -> (Comparable) propertyValue(g, order.getProperty()),
                     Comparator.nullsLast(Comparator.naturalOrder()));
             if (order.isDescending()) {
                 byProperty = byProperty.reversed();
@@ -86,6 +87,15 @@ public class InMemoryBoardGameRepository implements BoardGameRepository {
             result = result == null ? byProperty : result.thenComparing(byProperty);
         }
         return result == null ? BY_ID : result.thenComparing(BY_ID);
+    }
+
+    /** Значення властивості за шляхом (price, publisher.name); null, якщо по дорозі null. */
+    private static Object propertyValue(BoardGame g, String path) {
+        try {
+            return new BeanWrapperImpl(g).getPropertyValue(path);
+        } catch (NullValueInNestedPathException e) {
+            return null;   // гра без видавця: publisher == null → publisher.name теж null
+        }
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.ua.boardgames.repository.jpa;
 
 import com.ua.boardgames.domain.BoardGame;
+import com.ua.boardgames.domain.Publisher;
 import com.ua.boardgames.repository.BoardGameRepository;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
@@ -29,9 +30,11 @@ import java.util.Optional;
 public class JpaBoardGameRepositoryAdapter implements BoardGameRepository {
 
     private final BoardGameJpaRepository jpa;
+    private final PublisherJpaRepository publishers;
 
-    public JpaBoardGameRepositoryAdapter(BoardGameJpaRepository jpa) {
+    public JpaBoardGameRepositoryAdapter(BoardGameJpaRepository jpa, PublisherJpaRepository publishers) {
         this.jpa = jpa;
+        this.publishers = publishers;
     }
 
     @Override
@@ -84,8 +87,22 @@ public class JpaBoardGameRepositoryAdapter implements BoardGameRepository {
 
     @Override
     public BoardGame save(BoardGame game) {
+        game.setPublisher(resolvePublisher(game.getPublisher()));
         // id == null → INSERT (persist); id задано → UPDATE (merge)
         return jpa.save(game);
+    }
+
+    /**
+     * Видавець приходить із маппера як новий об'єкт лише з назвою. Шукаємо наявного за назвою,
+     * а якщо такого немає — створюємо. Без цього Hibernate відмовився б зберігати гру, що
+     * посилається на ще не збережений Publisher (TransientPropertyValueException).
+     */
+    private Publisher resolvePublisher(Publisher publisher) {
+        if (publisher == null || publisher.getId() != null) {
+            return publisher;
+        }
+        return publishers.findByName(publisher.getName())
+                .orElseGet(() -> publishers.save(new Publisher(publisher.getName())));
     }
 
     @Override

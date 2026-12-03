@@ -1,6 +1,10 @@
 package com.ua.boardgames.repository.jpa;
 
 import com.ua.boardgames.domain.BoardGame;
+import com.ua.boardgames.domain.Publisher;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +20,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,8 +43,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Автономність: кожен тест виконується в транзакції, яку {@code @DataJpaTest} відкочує наприкінці.
  * {@code @BeforeEach} у тій самій транзакції прибирає 25 стартових ігор із seed-міграції, і кожен
  * тест створює рівно ті ігри, які перевіряє. Після відкату seed знову на місці.
+ *
+ * {@code hibernate.generate_statistics} вмикає лічильник SQL-запитів Hibernate: на ньому тести
+ * N+1 рахують, скільки запитів пішло в БД. Логер статистики приглушено, щоб не засмічував вивід.
  */
-@DataJpaTest
+@DataJpaTest(properties = {
+        "spring.jpa.properties.hibernate.generate_statistics=true",
+        "logging.level.org.hibernate.engine.internal.StatisticalLoggingSessionEventListener=warn"
+})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers
 class BoardGameJpaRepositoryDataJpaTest {
@@ -54,9 +65,16 @@ class BoardGameJpaRepositoryDataJpaTest {
     @Autowired
     private TestEntityManager em;
 
+    @Autowired
+    private EntityManagerFactory emf;
+
+    /** Видавець для ігор тесту; назва не збігається з жодним із 20 видавців seed-даних. */
+    private Publisher publisher;
+
     @BeforeEach
     void startFromEmptyTable() {
         repository.deleteAllInBatch();
+        publisher = em.persist(new Publisher("Тестовий видавець"));
     }
 
     /**
@@ -65,12 +83,32 @@ class BoardGameJpaRepositoryDataJpaTest {
      */
     private BoardGame givenGame(String title, String genre, String price, int minPlayers, int maxPlayers,
                                 String description) {
-        return em.persistAndFlush(new BoardGame(null, title, "Видавець", genre, new BigDecimal(price),
+        return em.persistAndFlush(new BoardGame(null, title, publisher, genre, new BigDecimal(price),
                 minPlayers, maxPlayers, 30, 8, "/covers/test.jpg", description));
     }
 
     private BoardGame givenGame(String title, String description) {
         return givenGame(title, "Сімейна", "1000.00", 2, 4, description);
+    }
+
+    private BoardGame givenGameBy(String title, Publisher gamePublisher) {
+        BoardGame game = new BoardGame(null, title, gamePublisher, "Сімейна", new BigDecimal("1000.00"),
+                2, 4, 30, 8, "/covers/test.jpg", "Гра для перевірки видавців.");
+        return em.persistAndFlush(game);
+    }
+
+    /**
+     * Скільки SQL-запитів пішло в БД під час дії.
+     * Спершу очищаємо persistence context: інакше видавці, створені в тесті, уже лежали б у
+     * пам'яті Hibernate, і LAZY-проксі брали б їх звідти без жодного SELECT.
+     */
+    private long statementsDuring(Runnable action) {
+        em.flush();
+        em.clear();
+        Statistics stats = emf.unwrap(SessionFactory.class).getStatistics();
+        stats.clear();
+        action.run();
+        return stats.getPrepareStatementCount();
     }
 
     private static List<String> titles(List<BoardGame> games) {
@@ -137,6 +175,71 @@ class BoardGameJpaRepositoryDataJpaTest {
         givenGame("Каркасон", "Сімейна", "1150.00", 2, 5, "Опис");
 
         assertThat(titles(repository.findByGenreIgnoreCaseOrderById("сімейна"))).containsExactly("Каркасон");
+    }
+
+    @Test
+    void findPage_sortsByPublisherName_keepingGamesWithoutPublisher() {
+        givenGameBy("Б-гра", em.persist(new Publisher("Ялинка")));
+        givenGameBy("А-гра", em.persist(new Publisher("Абрикос")));
+        givenGameBy("Без видавця", null);
+
+        Page<BoardGame> page = repository.findPage(null, null, PageRequest.of(0, 10, Sort.by("publisher.name")));
+
+        // гра без видавця не випадає з переліку; у PostgreSQL ASC ставить NULL у кінець
+        assertThat(titles(page.getContent())).containsExactly("А-гра", "Б-гра", "Без видавця");
+    }
+
+    // --- N+1 ---
+
+    @Test
+    void lazyPublisher_withoutEntityGraph_givesNPlusOneQueries() {
+        givenGameBy("Каркасон", em.persist(new Publisher("Видавець А")));
+        givenGameBy("Азул", em.persist(new Publisher("Видавець Б")));
+        givenGameBy("Діксіт", em.persist(new Publisher("Видавець В")));
+
+        // findAll(Pageable) успадковано від JpaRepository — без @EntityGraph
+        long statements = statementsDuring(() -> repository.findAll(PageRequest.of(0, 10, Sort.by("id")))
+                .forEach(g -> g.getPublisher().getName()));
+
+        // 1 SELECT ігор + по SELECT на кожного з 3 видавців. Запиту count немає: на першій
+        // неповній сторінці Spring Data знає загальну кількість і без нього.
+        assertThat(statements).isEqualTo(1 + 3);
+    }
+
+    @Test
+    void findPage_withEntityGraph_loadsPublishersInSameQuery() {
+        givenGameBy("Каркасон", em.persist(new Publisher("Видавець А")));
+        givenGameBy("Азул", em.persist(new Publisher("Видавець Б")));
+        givenGameBy("Діксіт", em.persist(new Publisher("Видавець В")));
+
+        List<String> names = new ArrayList<>();
+        long statements = statementsDuring(() -> repository.findPage(null, null, PageRequest.of(0, 10, Sort.by("id")))
+                .forEach(g -> names.add(g.getPublisher().getName())));
+
+        assertThat(statements).isEqualTo(1);   // один SELECT ... LEFT JOIN publishers
+        assertThat(names).containsExactly("Видавець А", "Видавець Б", "Видавець В");
+    }
+
+    @Test
+    void findById_withEntityGraph_isOneQuery() {
+        Long id = givenGameBy("Каркасон", em.persist(new Publisher("Видавець А"))).getId();
+
+        long statements = statementsDuring(() -> repository.findById(id).orElseThrow().getPublisher().getName());
+
+        assertThat(statements).isEqualTo(1);
+    }
+
+    @Test
+    void search_isTwoQueriesRegardlessOfResultCount() {
+        givenGameBy("Каркасон", em.persist(new Publisher("Видавець А")));
+        givenGameBy("Азул", em.persist(new Publisher("Видавець Б")));
+        givenGameBy("Діксіт", em.persist(new Publisher("Видавець В")));
+
+        long statements = statementsDuring(() -> repository.searchFullText("видавців")
+                .forEach(g -> g.getPublisher().getName()));
+
+        // нативний FTS повертає id, другий запит дочитує ігри з видавцями (IN + LEFT JOIN)
+        assertThat(statements).isEqualTo(2);
     }
 
     // --- повнотекстовий пошук ---

@@ -2,6 +2,7 @@ package com.ua.boardgames.repository;
 
 import com.ua.boardgames.AbstractIntegrationTest;
 import com.ua.boardgames.domain.BoardGame;
+import com.ua.boardgames.domain.Publisher;
 import com.ua.boardgames.repository.BoardGameRepository.QuickGameRow;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,7 @@ class BoardGameRepositoryIntegrationTest extends AbstractIntegrationTest {
 
     private BoardGame givenGame(String title, String genre, String price,
                                 int minPlayers, int maxPlayers, int minutes) {
-        return repository.save(new BoardGame(null, title, "Видавець", genre, new BigDecimal(price),
+        return repository.save(new BoardGame(null, title, new Publisher("Видавець"), genre, new BigDecimal(price),
                 minPlayers, maxPlayers, minutes, 8, "/covers/test.jpg", "Опис"));
     }
 
