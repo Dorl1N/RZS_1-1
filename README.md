@@ -74,10 +74,10 @@ resources/db/changelog
 реалізацію `JpaBoardGameRepositoryAdapter`, яка делегує виклики в Spring Data
 `BoardGameJpaRepository`. Стара `InMemoryBoardGameRepository` перейшла під профіль
 `inmemory`. Коміт «2.3: сховище ігор на PostgreSQL» не змінює жодного файлу в `service/`
-і `web/`:
+і `web/`. Це видно зі списку змінених у ньому файлів:
 
 ```bash
-git show --stat HEAD~1 -- src/main/java/com/ua/boardgames/service src/main/java/com/ua/boardgames/web
+git show --stat=200 --format=%s af29be2
 ```
 
 ### Які запити де
