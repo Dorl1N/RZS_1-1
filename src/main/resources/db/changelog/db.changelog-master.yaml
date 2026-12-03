@@ -1,0 +1,14 @@
+# Головний changelog Liquibase — єдина точка входу для міграцій.
+#
+# Spring Boot читає цей файл під час старту й застосовує підключені changeSet'и по порядку.
+# Кожен застосований changeSet записується в службову таблицю DATABASECHANGELOG (id, author,
+# filename, MD5-checksum), тому вдруге він не виконується. DATABASECHANGELOGLOCK не дає двом
+# екземплярам застосунку мігрувати одночасно.
+#
+# ПРАВИЛО: застосований changeSet не редагуємо (зміниться checksum і застосунок не стартує).
+# Будь-яка нова зміна — новий файл унизу списку.
+databaseChangeLog:
+  - include:
+      file: db/changelog/changes/001-create-board-games.yaml
+  - include:
+      file: db/changelog/changes/002-seed-board-games.yaml

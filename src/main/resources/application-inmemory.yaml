@@ -1,0 +1,12 @@
+# Профіль inmemory: застосунок працює БЕЗ бази даних, на InMemoryBoardGameRepository.
+# Запуск: ./mvnw spring-boot:run -Dspring-boot.run.profiles=inmemory
+#
+# Вимикаємо автоконфігурацію БД, інакше Spring шукав би datasource, запускав Liquibase
+# і створював JPA-репозиторій. Сервіс і контролер при цьому ті самі — змінюється лише
+# реалізація BoardGameRepository (DIP).
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+      - org.springframework.boot.autoconfigure.liquibase.LiquibaseAutoConfiguration

@@ -1,6 +1,7 @@
 package com.ua.boardgames.repository;
 
 import com.ua.boardgames.domain.BoardGame;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 import java.util.Comparator;
@@ -13,8 +14,13 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Реалізація сховища в пам'яті (ConcurrentHashMap + лічильник id).
  * Дані живуть лише до перезапуску застосунку.
+ *
+ * З 2.3 основне сховище — PostgreSQL ({@code JpaBoardGameRepositoryAdapter}). Ця реалізація
+ * лишилась і вмикається профілем {@code inmemory}: так видно, що для заміни сховища
+ * достатньо підставити іншу реалізацію того самого інтерфейсу.
  */
 @Repository
+@Profile("inmemory")
 public class InMemoryBoardGameRepository implements BoardGameRepository {
 
     private static final Comparator<BoardGame> BY_ID = Comparator.comparing(BoardGame::getId);
@@ -54,5 +60,11 @@ public class InMemoryBoardGameRepository implements BoardGameRepository {
     @Override
     public boolean deleteById(Long id) {
         return storage.remove(id) != null;
+    }
+
+    @Override
+    public void deleteAll() {
+        storage.clear();
+        sequence.set(0);
     }
 }

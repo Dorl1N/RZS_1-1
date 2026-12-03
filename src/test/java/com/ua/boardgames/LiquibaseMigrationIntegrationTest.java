@@ -1,0 +1,54 @@
+package com.ua.boardgames;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Перевіряє роботу Liquibase: під час старту контексту міграції застосовано до чистої БД
+ * у контейнері, а кожен changeSet записано в службову таблицю DATABASECHANGELOG.
+ *
+ * Запити йдуть напряму в БД через {@link JdbcTemplate}: предмет перевірки — результат
+ * міграцій, а не HTTP API.
+ */
+@SpringBootTest
+class LiquibaseMigrationIntegrationTest extends AbstractIntegrationTest {
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Test
+    void changelogTable_recordsAppliedChangeSets() {
+        List<String> applied = jdbc.queryForList(
+                "SELECT id FROM databasechangelog ORDER BY orderexecuted", String.class);
+
+        assertThat(applied).contains("001-create-board-games", "002-seed-board-games");
+    }
+
+    @Test
+    void migrationCreatesBoardGamesTable() {
+        Integer tables = jdbc.queryForObject(
+                "SELECT count(*) FROM information_schema.tables "
+                        + "WHERE table_schema = 'public' AND table_name = 'board_games'",
+                Integer.class);
+
+        assertThat(tables).isEqualTo(1);
+    }
+
+    @Test
+    void identityCounter_startsAfterSeededIds() {
+        // Інші тести чистять board_games (deleteAll), тому рядки seed тут не рахуємо.
+        // Натомість перевіряємо, що RESTART WITH 26 спрацював: нова гра не отримає id із 1..25.
+        Long nextId = jdbc.queryForObject(
+                "INSERT INTO board_games (title, price) VALUES ('Перевірка id', 1) RETURNING id",
+                Long.class);
+        jdbc.update("DELETE FROM board_games WHERE id = ?", nextId);
+
+        assertThat(nextId).isGreaterThan(25L);
+    }
+}

@@ -1,27 +1,53 @@
 package com.ua.boardgames.domain;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
 import java.math.BigDecimal;
 
 /**
  * Доменна модель — настільна гра в каталозі магазину.
  *
- * ШАР: domain. Звичайний Java-клас без анотацій Spring: доменна модель
- * не залежить від фреймворку.
+ * ШАР: domain. З 2.3 це JPA-сутність, яка зберігається в таблиці {@code board_games}.
+ * Контракт (поля, гетери/сетери, конструктори) не змінився, тому сервіс, маппер і
+ * контролер працюють із нею так само, як із in-memory версією.
+ *
+ * Імена колонок Spring Boot виводить сам: camelCase → snake_case
+ * (minPlayers → min_players, coverUrl → cover_url). Таблицю створює міграція
+ * 001-create-board-games.yaml, а Hibernate (ddl-auto=validate) лише звіряє її з цим класом.
  */
+@Entity
+@Table(name = "board_games")
 public class BoardGame {
 
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)   // id генерує БД (IDENTITY-колонка)
     private Long id;
+
+    @Column(nullable = false)
     private String title;
+
     private String publisher;
+
     private String genre;          // жанр (для фільтра: Стратегія, Сімейна, Вечірня…)
+
+    @Column(nullable = false)
     private BigDecimal price;
+
     private Integer minPlayers;
     private Integer maxPlayers;
     private Integer playTimeMinutes;
     private Integer minAge;
     private String coverUrl;       // обкладинка (для картки)
+
+    @Column(length = 2000)
     private String description;    // опис (для сторінки гри)
 
+    /** JPA вимагає конструктор без аргументів. */
     public BoardGame() {
     }
 

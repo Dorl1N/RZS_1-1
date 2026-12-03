@@ -2,5 +2,22 @@ spring:
   application:
     name: boardgames
 
+  # PostgreSQL із docker-compose.yml. Значення можна перевизначити змінними оточення.
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/boardgames}
+    username: ${SPRING_DATASOURCE_USERNAME:boardgames}
+    password: ${SPRING_DATASOURCE_PASSWORD:boardgames}
+
+  # Схему й стартові дані створює Liquibase (головний changelog нижче).
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+
+  jpa:
+    hibernate:
+      # Hibernate НЕ створює таблиці, а лише перевіряє, що вони збігаються з @Entity.
+      # Єдине джерело схеми — міграції Liquibase.
+      ddl-auto: validate
+    open-in-view: false   # без OSIV: сесія БД не тримається на весь HTTP-запит
+
 server:
   port: 8080

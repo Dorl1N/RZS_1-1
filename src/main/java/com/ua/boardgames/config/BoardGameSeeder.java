@@ -4,15 +4,20 @@ import com.ua.boardgames.domain.BoardGame;
 import com.ua.boardgames.repository.BoardGameRepository;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 
 /**
- * Наповнює сховище стартовими іграми під час запуску застосунку.
- * Нові ігри тепер можна додавати й через POST /api/games.
+ * Наповнює in-memory сховище стартовими іграми під час запуску застосунку.
+ *
+ * Лише для профілю {@code inmemory}. На PostgreSQL стартові дані вставляє міграція
+ * Liquibase (002-seed-board-games.yaml); якби сидер працював і там, кожен перезапуск
+ * додавав би в БД ще 5 копій ігор.
  */
 @Component
+@Profile("inmemory")
 public class BoardGameSeeder implements ApplicationRunner {
 
     private final BoardGameRepository repository;

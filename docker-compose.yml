@@ -1,0 +1,28 @@
+# PostgreSQL для магазину настільних ігор.
+# Запуск:   docker compose up -d
+# Зупинка:  docker compose down        (том лишається — дані зберігаються)
+# Скинути:  docker compose down -v     (видалити том разом із даними)
+#
+# Порт на хості — 5433, щоб не конфліктувати з іншим Postgres на стандартному 5432
+# (наприклад, з еталонним amazonua-postgres викладача).
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: boardgames-postgres
+    environment:
+      POSTGRES_DB: boardgames
+      POSTGRES_USER: boardgames
+      POSTGRES_PASSWORD: boardgames
+    ports:
+      - "5433:5432"
+    volumes:
+      - boardgames-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # healthy лише тоді, коли БД готова приймати підключення
+      test: ["CMD-SHELL", "pg_isready -U boardgames -d boardgames"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  boardgames-pgdata:
