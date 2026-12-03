@@ -1,9 +1,10 @@
-# Приклади запитів — Заняття 1.3 (CRUD власної сутності + валідація)
+# Приклади запитів — Заняття 1.5 (тести й глобальна обробка помилок)
 
 Бек має бути запущений: `./mvnw spring-boot:run` (порт 8080).
 
 Усі операції: перелік, фільтр за жанром, одна гра, створення, оновлення, видалення.
-Наприкінці (розділ 9) — запити, що порушують валідацію вхідного DTO.
+Розділ 9 — помилки. Усі вони повертаються в єдиному форматі `ErrorResponse`
+(`status`, `error`, `message`, `details`), який формує `GlobalExceptionHandler`.
 
 > Дані зберігаються в пам'яті: після перезапуску застосунку повертаються 5 стартових
 > ігор із `BoardGameSeeder`. Відповіді нижче отримано, коли запити виконували по черзі
@@ -81,7 +82,7 @@ curl -i http://localhost:8080/api/games/999
 
 Очікувано: `HTTP/1.1 404`, тіло:
 ```json
-{ "timestamp": "...", "status": 404, "error": "Not Found", "path": "/api/games/999" }
+{"status":404,"error":"Not Found","message":"Гру з id=999 не знайдено","details":[]}
 ```
 
 ## 4. Створити гру (POST → 201 Created)
@@ -167,7 +168,7 @@ curl -i -X PUT http://localhost:8080/api/games/999 \
 
 Очікувано: `HTTP/1.1 404`, тіло:
 ```json
-{ "timestamp": "...", "status": 404, "error": "Not Found", "path": "/api/games/999" }
+{"status":404,"error":"Not Found","message":"Гру з id=999 не знайдено","details":[]}
 ```
 
 > Тіло має бути валідним (див. розділ 9). Інакше відповідь буде `400`, а не `404`: валідація
@@ -188,7 +189,10 @@ curl -i -X DELETE http://localhost:8080/api/games/2
 curl -i -X DELETE http://localhost:8080/api/games/999
 ```
 
-Очікувано: `HTTP/1.1 404`.
+Очікувано: `HTTP/1.1 404`, тіло:
+```json
+{"status":404,"error":"Not Found","message":"Гру з id=999 не знайдено","details":[]}
+```
 
 ---
 
@@ -210,25 +214,41 @@ curl http://localhost:8080/api/games
 
 ---
 
-## 9. Валідація вхідного DTO → 400 Bad Request
+## 9. Помилки в єдиному форматі `ErrorResponse`
+
+Усі відповіді нижче отримано від запущеного застосунку.
+
+| Ситуація | Хто обробляє | Статус |
+|---|---|---|
+| гру не знайдено (GET/PUT/DELETE) | `handleNotFound` ← `BoardGameNotFoundException` | 404 |
+| тіло не пройшло `@Valid` | `handleValidation` ← `MethodArgumentNotValidException` | 400 + `details` |
+| зламаний JSON або поле не того типу | `handleUnreadableBody` ← `HttpMessageNotReadableException` | 400 |
+| нечисловий id у шляху | `handleTypeMismatch` ← `MethodArgumentTypeMismatchException` | 400 |
+
+### 9.1. Гру не знайдено → 404
+
+```bash
+curl -i http://localhost:8080/api/games/999
+curl -i -X DELETE http://localhost:8080/api/games/999
+```
+
+```
+HTTP/1.1 404
+{"status":404,"error":"Not Found","message":"Гру з id=999 не знайдено","details":[]}
+```
+
+### 9.2. Валідація: порожня назва й від'ємна ціна → 400
 
 Правила записано анотаціями в `BoardGameRequest`:
 
 | Поле | Правило |
 |---|---|
-| `title`, `publisher`, `genre` | `@NotBlank` — не порожні й не з самих пробілів |
+| `title`, `publisher`, `genre` | `@NotBlank` |
 | `price` | `@NotNull` + `@Positive` |
 | `minPlayers`, `maxPlayers` | `@NotNull` + `@Positive` |
 | `playTimeMinutes` | `@Positive` (необов'язкове) |
 | `minAge` | `@PositiveOrZero` (необов'язкове) |
-| `maxPlayers` ≥ `minPlayers` | `@AssertTrue` на методі `isPlayersRangeValid()` |
-
-Перевірку вмикає `@Valid` перед `@RequestBody` у контролері. Якщо правило порушено, Spring
-відповідає `400` і **сервіс не викликається**: гра не створюється й не змінюється.
-Завдяки `server.error.include-binding-errors: always` у тілі відповіді є масив `errors` із
-переліком порушених полів. Порядок елементів у ньому не фіксований.
-
-### Порожня назва й від'ємна ціна
+| `maxPlayers` ≥ `minPlayers` | `@AssertTrue` на `isPlayersRangeValid()` |
 
 ```bash
 curl -i -X POST http://localhost:8080/api/games \
@@ -237,21 +257,15 @@ curl -i -X POST http://localhost:8080/api/games \
         "minPlayers": 2, "maxPlayers": 4 }'
 ```
 
-Відповідь: `HTTP/1.1 400`. Тіло скорочено: у кожному елементі `errors` є ще службові поля
-`codes`, `arguments`, `objectName`, `bindingFailure`, `code`.
-```json
-{
-  "status": 400,
-  "error": "Bad Request",
-  "errors": [
-    { "field": "price", "rejectedValue": -10, "defaultMessage": "ціна має бути більшою за 0" },
-    { "field": "title", "rejectedValue": "",  "defaultMessage": "назва обов'язкова" }
-  ],
-  "path": "/api/games"
-}
+```
+HTTP/1.1 400
+{"status":400,"error":"Bad Request","message":"Помилка валідації вхідних даних","details":["price: ціна має бути більшою за 0","title: назва обов'язкова"]}
 ```
 
-### Не задано обов'язкові поля
+`details` відсортовано за абеткою, тому порядок однаковий від запиту до запиту.
+Сервіс при цьому не викликається, тож гра не створюється.
+
+### 9.3. Не задано обов'язкові поля → 400
 
 ```bash
 curl -i -X POST http://localhost:8080/api/games \
@@ -259,16 +273,22 @@ curl -i -X POST http://localhost:8080/api/games \
   -d '{ "title": "Азул" }'
 ```
 
-`HTTP/1.1 400`, у `errors` 5 полів:
-```
-minPlayers  → мінімальна кількість гравців обов'язкова
-maxPlayers  → максимальна кількість гравців обов'язкова
-publisher   → видавець обов'язковий
-price       → ціна обов'язкова
-genre       → жанр обов'язковий
+```json
+{
+  "status": 400,
+  "error": "Bad Request",
+  "message": "Помилка валідації вхідних даних",
+  "details": [
+    "genre: жанр обов'язковий",
+    "maxPlayers: максимальна кількість гравців обов'язкова",
+    "minPlayers: мінімальна кількість гравців обов'язкова",
+    "price: ціна обов'язкова",
+    "publisher: видавець обов'язковий"
+  ]
+}
 ```
 
-### Максимум гравців менший за мінімум (правило між полями)
+### 9.4. Максимум гравців менший за мінімум → 400
 
 ```bash
 curl -i -X POST http://localhost:8080/api/games \
@@ -277,18 +297,49 @@ curl -i -X POST http://localhost:8080/api/games \
         "minPlayers": 4, "maxPlayers": 2 }'
 ```
 
-`HTTP/1.1 400`:
-```
-playersRangeValid → maxPlayers має бути не меншим за minPlayers
+```json
+{"status":400,"error":"Bad Request","message":"Помилка валідації вхідних даних","details":["playersRangeValid: maxPlayers має бути не меншим за minPlayers"]}
 ```
 
-### Невалідне оновлення
+### 9.5. Зламаний JSON або поле не того типу → 400
 
 ```bash
-curl -i -X PUT http://localhost:8080/api/games/1 \
+curl -i -X POST http://localhost:8080/api/games \
   -H "Content-Type: application/json" \
-  -d '{ "title": "Каркасон", "publisher": "Hans im Glück", "genre": "Сімейна", "price": 0,
-        "minPlayers": 2, "maxPlayers": 5 }'
+  -d '{"title": "Азул", '
 ```
 
-`HTTP/1.1 400` (`price` → «ціна має бути більшою за 0»). Гра з id=1 лишається без змін.
+```
+HTTP/1.1 400
+{"status":400,"error":"Bad Request","message":"Тіло запиту не є коректним JSON для гри","details":[]}
+```
+
+Таку саму відповідь дає `"price": "дорого"`: рядок не перетворюється на число.
+
+### 9.6. Нечисловий id → 400
+
+```bash
+curl -i http://localhost:8080/api/games/abc
+```
+
+```
+HTTP/1.1 400
+{"status":400,"error":"Bad Request","message":"Некоректне значення параметра 'id': abc","details":[]}
+```
+
+### 9.7. Що НЕ у форматі `ErrorResponse`
+
+Помилки, які Spring видає ще до виклику нашого контролера, мають стандартне тіло Spring Boot:
+
+```bash
+curl -i -X PATCH http://localhost:8080/api/games/1                                # 405
+curl -i -X POST http://localhost:8080/api/games -H "Content-Type: text/plain" -d x  # 415
+curl -i http://localhost:8080/api/nothing                                         # 404
+```
+
+```
+HTTP/1.1 405
+{"timestamp":"2026-12-03T08:40:43.205+00:00","status":405,"error":"Method Not Allowed","path":"/api/games/1"}
+```
+
+Чому так, описано в README, у розділі «Що не покрито».

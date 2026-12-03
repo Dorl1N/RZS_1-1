@@ -25,4 +25,10 @@ public interface BoardGameRepository {
      * @return true, якщо гру було видалено; false, якщо такої не було
      */
     boolean deleteById(Long id);
+
+    /**
+     * Видалити всі ігри. Потрібно end-to-end тестам: кожен тест стартує з порожнього
+     * сховища й сам створює свої дані.
+     */
+    void deleteAll();
 }

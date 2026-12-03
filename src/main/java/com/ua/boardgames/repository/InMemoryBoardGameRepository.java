@@ -55,4 +55,10 @@ public class InMemoryBoardGameRepository implements BoardGameRepository {
     public boolean deleteById(Long id) {
         return storage.remove(id) != null;
     }
+
+    @Override
+    public void deleteAll() {
+        storage.clear();
+        sequence.set(0);
+    }
 }

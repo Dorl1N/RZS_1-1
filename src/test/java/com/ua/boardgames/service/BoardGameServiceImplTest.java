@@ -20,124 +20,159 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * UNIT-тест сервісу: репозиторій замокано, маппер справжній.
+ * МОДУЛЬНИЙ (unit) тест сервісу.
+ *
+ * Сервіс перевіряємо в ізоляції: обидві його залежності, репозиторій і маппер, — моки
+ * Mockito. Spring не запускається. Так тест перевіряє лише логіку сервісу (яку гілку обрати,
+ * коли кинути 404, що id при створенні скидається), а не роботу сховища чи мапінгу.
+ * Маппер перевіряє окремий {@code BoardGameMapperTest}.
+ *
+ * when(...).thenReturn(...) задає, що поверне мок; verify(...) перевіряє, що виклик відбувся.
  */
 class BoardGameServiceImplTest {
 
     private final BoardGameRepository repository = mock(BoardGameRepository.class);
-    private final BoardGameMapper mapper = new BoardGameMapper();
+    private final BoardGameMapper mapper = mock(BoardGameMapper.class);
     private final BoardGameService service = new BoardGameServiceImpl(repository, mapper);
 
-    private BoardGame sampleGame() {
-        return new BoardGame(1L, "Каркасон", "Hans im Glück", "Сімейна",
+    private BoardGame game(Long id, String title) {
+        return new BoardGame(id, title, "Hans im Glück", "Сімейна",
                 new BigDecimal("1150.00"), 2, 5, 35, 7, "/covers/carcassonne.jpg", "Опис");
     }
 
-    private BoardGameRequest sampleRequest() {
+    private BoardGameCardDto card(Long id, String title) {
+        return new BoardGameCardDto(id, title, "Hans im Glück", new BigDecimal("1150.00"), "/covers/carcassonne.jpg");
+    }
+
+    private BoardGameDetailDto detail(Long id, String title) {
+        return new BoardGameDetailDto(id, title, "Hans im Glück", "Сімейна",
+                new BigDecimal("1150.00"), 2, 5, 35, 7, "/covers/carcassonne.jpg", "Опис");
+    }
+
+    private BoardGameRequest request() {
         return new BoardGameRequest("Азул", "Plan B Games", "Сімейна",
                 new BigDecimal("1450.00"), 2, 4, 45, 8, "/covers/azul.jpg", "Опис");
     }
 
+    // --- findAll ---
+
     @Test
-    void findAll_withoutGenre_returnsAllGames() {
-        when(repository.findAll()).thenReturn(List.of(sampleGame()));
+    void findAll_withoutGenre_mapsEveryGameToCard() {
+        BoardGame carcassonne = game(1L, "Каркасон");
+        BoardGame dixit = game(3L, "Діксіт");
+        when(repository.findAll()).thenReturn(List.of(carcassonne, dixit));
+        when(mapper.toCard(carcassonne)).thenReturn(card(1L, "Каркасон"));
+        when(mapper.toCard(dixit)).thenReturn(card(3L, "Діксіт"));
 
         List<BoardGameCardDto> cards = service.findAll(null);
 
-        assertThat(cards).hasSize(1);
-        BoardGameCardDto card = cards.get(0);
-        assertThat(card.id()).isEqualTo(1L);
-        assertThat(card.title()).isEqualTo("Каркасон");
-        assertThat(card.publisher()).isEqualTo("Hans im Glück");
-        assertThat(card.coverUrl()).isEqualTo("/covers/carcassonne.jpg");
+        assertThat(cards).extracting(BoardGameCardDto::title).containsExactly("Каркасон", "Діксіт");
         verify(repository, never()).findByGenre(any());
     }
 
     @Test
     void findAll_withBlankGenre_returnsAllGames() {
-        when(repository.findAll()).thenReturn(List.of(sampleGame()));
+        when(repository.findAll()).thenReturn(List.of());
 
-        assertThat(service.findAll("  ")).hasSize(1);
+        assertThat(service.findAll("  ")).isEmpty();
+
+        verify(repository).findAll();
         verify(repository, never()).findByGenre(any());
     }
 
     @Test
     void findAll_withGenre_filtersThroughRepository() {
-        when(repository.findByGenre("Сімейна")).thenReturn(List.of(sampleGame()));
+        BoardGame dixit = game(3L, "Діксіт");
+        when(repository.findByGenre("Вечірня")).thenReturn(List.of(dixit));
+        when(mapper.toCard(dixit)).thenReturn(card(3L, "Діксіт"));
 
-        List<BoardGameCardDto> cards = service.findAll("Сімейна");
+        List<BoardGameCardDto> cards = service.findAll("Вечірня");
 
-        assertThat(cards).extracting(BoardGameCardDto::title).containsExactly("Каркасон");
+        assertThat(cards).extracting(BoardGameCardDto::title).containsExactly("Діксіт");
         verify(repository, never()).findAll();
     }
 
+    // --- findById ---
+
     @Test
-    void findById_returnsFullDetail() {
-        when(repository.findById(1L)).thenReturn(Optional.of(sampleGame()));
+    void findById_existing_returnsDetailFromMapper() {
+        BoardGame carcassonne = game(1L, "Каркасон");
+        BoardGameDetailDto expected = detail(1L, "Каркасон");
+        when(repository.findById(1L)).thenReturn(Optional.of(carcassonne));
+        when(mapper.toDetail(carcassonne)).thenReturn(expected);
 
-        BoardGameDetailDto detail = service.findById(1L);
-
-        assertThat(detail.id()).isEqualTo(1L);
-        assertThat(detail.genre()).isEqualTo("Сімейна");
-        assertThat(detail.minPlayers()).isEqualTo(2);
-        assertThat(detail.maxPlayers()).isEqualTo(5);
-        assertThat(detail.playTimeMinutes()).isEqualTo(35);
-        assertThat(detail.minAge()).isEqualTo(7);
-        assertThat(detail.description()).isEqualTo("Опис");
+        assertThat(service.findById(1L)).isSameAs(expected);
     }
 
     @Test
-    void findById_throwsWhenNotFound() {
+    void findById_missing_throwsNotFound_andDoesNotMap() {
         when(repository.findById(999L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.findById(999L))
-                .isInstanceOf(BoardGameNotFoundException.class);
+                .isInstanceOf(BoardGameNotFoundException.class)
+                .hasMessage("Гру з id=999 не знайдено");
+        verifyNoInteractions(mapper);
     }
 
+    // --- create ---
+
     @Test
-    void create_savesWithoutIdAndReturnsDetail() {
+    void create_resetsIdSavesAndReturnsDetailWithAssignedId() {
+        BoardGameRequest request = request();
+        BoardGame fromRequest = game(77L, "Азул");          // навіть якщо маппер дасть id…
+        BoardGame saved = game(6L, "Азул");
+        BoardGameDetailDto expected = detail(6L, "Азул");
         List<Long> idsPassedToSave = new ArrayList<>();
+        when(mapper.toDomain(request)).thenReturn(fromRequest);
         when(repository.save(any())).thenAnswer(inv -> {
-            BoardGame g = inv.getArgument(0);
-            idsPassedToSave.add(g.getId());
-            g.setId(6L);   // як це робить сховище
-            return g;
+            idsPassedToSave.add(inv.<BoardGame>getArgument(0).getId());
+            return saved;                                   // сховище призначило id=6
         });
+        when(mapper.toDetail(saved)).thenReturn(expected);
 
-        BoardGameDetailDto created = service.create(sampleRequest());
+        BoardGameDetailDto created = service.create(request);
 
-        assertThat(idsPassedToSave).containsExactly((Long) null);
+        assertThat(idsPassedToSave).containsExactly((Long) null);   // …сервіс його скидає
         assertThat(created.id()).isEqualTo(6L);
-        assertThat(created.title()).isEqualTo("Азул");
-        assertThat(created.genre()).isEqualTo("Сімейна");
+    }
+
+    // --- update ---
+
+    @Test
+    void update_existing_savesWithIdFromPath() {
+        BoardGameRequest request = request();
+        BoardGame fromRequest = game(null, "Азул");
+        BoardGameDetailDto expected = detail(1L, "Азул");
+        when(repository.findById(1L)).thenReturn(Optional.of(game(1L, "Каркасон")));
+        when(mapper.toDomain(request)).thenReturn(fromRequest);
+        when(repository.save(fromRequest)).thenReturn(fromRequest);
+        when(mapper.toDetail(fromRequest)).thenReturn(expected);
+
+        BoardGameDetailDto updated = service.update(1L, request);
+
+        assertThat(fromRequest.getId()).isEqualTo(1L);      // id взято зі шляху
+        assertThat(updated).isSameAs(expected);
+        verify(repository).save(fromRequest);
     }
 
     @Test
-    void update_replacesExistingGame() {
-        when(repository.findById(1L)).thenReturn(Optional.of(sampleGame()));
-        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-        BoardGameDetailDto updated = service.update(1L, sampleRequest());
-
-        assertThat(updated.id()).isEqualTo(1L);
-        assertThat(updated.title()).isEqualTo("Азул");
-        assertThat(updated.price()).isEqualByComparingTo("1450.00");
-    }
-
-    @Test
-    void update_throwsWhenNotFound() {
+    void update_missing_throwsNotFound_andDoesNotSave() {
         when(repository.findById(999L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.update(999L, sampleRequest()))
+        assertThatThrownBy(() -> service.update(999L, request()))
                 .isInstanceOf(BoardGameNotFoundException.class);
         verify(repository, never()).save(any());
+        verifyNoInteractions(mapper);
     }
 
+    // --- delete ---
+
     @Test
-    void delete_removesExistingGame() {
+    void delete_existing_removesFromRepository() {
         when(repository.deleteById(2L)).thenReturn(true);
 
         service.delete(2L);
@@ -146,10 +181,11 @@ class BoardGameServiceImplTest {
     }
 
     @Test
-    void delete_throwsWhenNotFound() {
+    void delete_missing_throwsNotFound() {
         when(repository.deleteById(999L)).thenReturn(false);
 
         assertThatThrownBy(() -> service.delete(999L))
-                .isInstanceOf(BoardGameNotFoundException.class);
+                .isInstanceOf(BoardGameNotFoundException.class)
+                .hasMessage("Гру з id=999 не знайдено");
     }
 }

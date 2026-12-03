@@ -1,12 +1,11 @@
 package com.ua.boardgames.exception;
 
-import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ResponseStatus;
-
 /**
- * Гру з таким id не знайдено → HTTP 404.
+ * Гру з таким id не знайдено.
+ *
+ * {@code @ResponseStatus} тут більше немає (він був до 1.5). Тепер цей виняток перехоплює
+ * {@code GlobalExceptionHandler} і повертає 404 зі структурованим тілом {@code ErrorResponse}.
  */
-@ResponseStatus(HttpStatus.NOT_FOUND)
 public class BoardGameNotFoundException extends RuntimeException {
 
     public BoardGameNotFoundException(Long id) {
