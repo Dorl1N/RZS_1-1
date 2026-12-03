@@ -1,0 +1,44 @@
+# Зміна 003 — SQL-view і збережена функція.
+#
+# Міграцією створюють не лише таблиці, а й інші об'єкти БД. Застосунок читає їх нативними
+# запитами (@Query(nativeQuery = true)), бо JPQL знає лише сутності, а не view чи функції.
+databaseChangeLog:
+  - changeSet:
+      id: 003-create-quick-games-view
+      author: boardgames
+      changes:
+        # VIEW — збережений іменований SELECT, який читається як таблиця. Дані він не зберігає:
+        # щоразу рахується з board_games, тому нові/змінені ігри видно в ньому одразу.
+        # «Швидкі ігри» — партія до 30 хвилин.
+        - createView:
+            viewName: quick_games
+            replaceIfExists: true
+            selectQuery: >-
+              SELECT id, title, genre, play_time_minutes, price
+              FROM board_games
+              WHERE play_time_minutes <= 30
+      rollback:
+        - dropView:
+            viewName: quick_games
+
+  - changeSet:
+      id: 003-create-count-games-by-genre-function
+      author: boardgames
+      changes:
+        # Збережена функція — іменований код у БД, що повертає значення.
+        # Параметр названо p_genre, а не genre: у SQL-функції колонка з тим самим ім'ям
+        # мала б пріоритет над параметром. splitStatements: false — не різати тіло по ';'.
+        - sql:
+            dbms: postgresql
+            splitStatements: false
+            sql: |
+              CREATE OR REPLACE FUNCTION count_games_by_genre(p_genre text)
+              RETURNS bigint
+              LANGUAGE sql
+              STABLE
+              AS $$
+                SELECT count(*) FROM board_games WHERE lower(genre) = lower(p_genre);
+              $$;
+      rollback:
+        - sql:
+            sql: DROP FUNCTION IF EXISTS count_games_by_genre(text)

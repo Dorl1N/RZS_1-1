@@ -1,193 +1,385 @@
-# Приклади запитів — Заняття 1.2 (повний CRUD)
+# Приклади запитів (заняття 2.3)
 
-Бек має бути запущений: `./mvnw spring-boot:run` (порт 8080).
+Нижче — справжні відповіді застосунку на **чистій** БД. На ній Liquibase створює таблицю
+`board_games` і вставляє 25 стартових ігор.
 
-Усі операції: перелік, фільтр за жанром, одна гра, створення, оновлення, видалення.
+```bash
+docker compose up -d          # PostgreSQL 16 на localhost:5433
+./mvnw spring-boot:run        # застосунок на localhost:8080
+```
 
-> Дані зберігаються в пам'яті: після перезапуску застосунку повертаються 5 стартових
-> ігор із `BoardGameSeeder`. Відповіді нижче отримано, коли запити виконували по черзі
-> одразу після запуску.
+> Кирилицю в параметрах передаємо через `curl -G ... --data-urlencode "genre=…"`. Якщо
+> вставити її в URL «сирою», вбудований Tomcat відповість `400 Bad Request`.
 
 ---
 
-## 1. Перелік ігор
+## 1. Пагінація: дві різні сторінки переліку
+
+`GET /api/games/page?page=&size=&sort=`. Spring збирає з цих параметрів `Pageable`,
+репозиторій повертає `Page<BoardGame>`, а сервіс перетворює його на власний `PageDto`.
+
+### Сторінка 0 (перша)
 
 ```bash
-curl http://localhost:8080/api/games
+curl "http://localhost:8080/api/games/page?page=0&size=10"
 ```
 
-Очікувана відповідь:
-```json
-[
-  { "id": 1, "title": "Каркасон", "publisher": "Hans im Glück", "price": 1150.00, "coverUrl": "/covers/carcassonne.jpg" },
-  { "id": 2, "title": "Колонізатори", "publisher": "KOSMOS", "price": 1690.00, "coverUrl": "/covers/catan.jpg" },
-  { "id": 3, "title": "Діксіт", "publisher": "Libellud", "price": 1290.00, "coverUrl": "/covers/dixit.jpg" },
-  { "id": 4, "title": "Кодові імена", "publisher": "Czech Games Edition", "price": 690.00, "coverUrl": "/covers/codenames.jpg" },
-  { "id": 5, "title": "Квиток на потяг: Європа", "publisher": "Days of Wonder", "price": 1990.00, "coverUrl": "/covers/ticket-to-ride-europe.jpg" }
-]
-```
-
-## 2. Перелік із фільтром за жанром
-
-Жанри в стартових даних: `Сімейна`, `Стратегія`, `Вечірня`. Регістр не важливий.
-
-```bash
-curl -G http://localhost:8080/api/games --data-urlencode "genre=Вечірня"
-```
-
-Очікувана відповідь (лише ігри цього жанру):
-```json
-[
-  { "id": 3, "title": "Діксіт", "publisher": "Libellud", "price": 1290.00, "coverUrl": "/covers/dixit.jpg" },
-  { "id": 4, "title": "Кодові імена", "publisher": "Czech Games Edition", "price": 690.00, "coverUrl": "/covers/codenames.jpg" }
-]
-```
-
-> **Чому `--data-urlencode`?** Кирилицю в URL треба кодувати. Якщо написати
-> `curl "http://localhost:8080/api/games?genre=Вечірня"`, curl відправить «сирі» байти
-> UTF-8, і вбудований Tomcat відповість `400 Bad Request`. Браузер кодує адресу сам,
-> тому там можна писати просто `?genre=Вечірня`. Еквівалент у закодованому вигляді:
-> `curl "http://localhost:8080/api/games?genre=%D0%92%D0%B5%D1%87%D1%96%D1%80%D0%BD%D1%8F"`.
-
-## 3. Одна гра з деталями
-
-```bash
-curl http://localhost:8080/api/games/1
-```
-
-Очікувана відповідь:
 ```json
 {
-  "id": 1,
-  "title": "Каркасон",
-  "publisher": "Hans im Glück",
-  "genre": "Сімейна",
-  "price": 1150.00,
-  "minPlayers": 2,
-  "maxPlayers": 5,
-  "playTimeMinutes": 35,
-  "minAge": 7,
-  "coverUrl": "/covers/carcassonne.jpg",
-  "description": "Гравці по черзі викладають тайли й будують середньовічні міста, дороги та монастирі."
+  "content": [
+    {"id":1,"title":"Каркасон","publisher":"Hans im Glück","price":1150.00,"coverUrl":"/covers/carcassonne.jpg"},
+    {"id":2,"title":"Колонізатори","publisher":"KOSMOS","price":1690.00,"coverUrl":"/covers/catan.jpg"},
+    {"id":3,"title":"Діксіт","publisher":"Libellud","price":1290.00,"coverUrl":"/covers/dixit.jpg"},
+    {"id":4,"title":"Кодові імена","publisher":"Czech Games Edition","price":690.00,"coverUrl":"/covers/codenames.jpg"},
+    {"id":5,"title":"Квиток на потяг: Європа","publisher":"Days of Wonder","price":1990.00,"coverUrl":"/covers/ticket-to-ride-europe.jpg"},
+    {"id":6,"title":"Азул","publisher":"Plan B Games","price":1450.00,"coverUrl":"/covers/azul.jpg"},
+    {"id":7,"title":"Пандемія","publisher":"Z-Man Games","price":1590.00,"coverUrl":"/covers/pandemic.jpg"},
+    {"id":8,"title":"Тераформування Марса","publisher":"FryxGames","price":2490.00,"coverUrl":"/covers/terraforming-mars.jpg"},
+    {"id":9,"title":"Крила","publisher":"Stonemaier Games","price":2290.00,"coverUrl":"/covers/wingspan.jpg"},
+    {"id":10,"title":"7 чудес","publisher":"Repos Production","price":1790.00,"coverUrl":"/covers/7-wonders.jpg"}
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 25,
+  "totalPages": 3
 }
 ```
 
-## 4. Створити гру (POST → 201 Created)
+### Сторінка 1 (друга)
+
+```bash
+curl "http://localhost:8080/api/games/page?page=1&size=10"
+```
+
+```json
+{
+  "content": [
+    {"id":11,"title":"Розкіш","publisher":"Space Cowboys","price":1190.00,"coverUrl":"/covers/splendor.jpg"},
+    {"id":12,"title":"Доббль","publisher":"Zygomatic","price":450.00,"coverUrl":"/covers/dobble.jpg"},
+    {"id":13,"title":"Вибухові кошенята","publisher":"Exploding Kittens","price":590.00,"coverUrl":"/covers/exploding-kittens.jpg"},
+    {"id":14,"title":"Агрікола","publisher":"Lookout Games","price":2190.00,"coverUrl":"/covers/agricola.jpg"},
+    {"id":15,"title":"Кінгдоміно","publisher":"Blue Orange","price":790.00,"coverUrl":"/covers/kingdomino.jpg"},
+    {"id":16,"title":"Печворк","publisher":"Lookout Games","price":890.00,"coverUrl":"/covers/patchwork.jpg"},
+    {"id":17,"title":"Джайпур","publisher":"Space Cowboys","price":790.00,"coverUrl":"/covers/jaipur.jpg"},
+    {"id":18,"title":"Ханабі","publisher":"Cocktail Games","price":390.00,"coverUrl":"/covers/hanabi.jpg"},
+    {"id":19,"title":"Містеріум","publisher":"Libellud","price":1690.00,"coverUrl":"/covers/mysterium.jpg"},
+    {"id":20,"title":"Корені","publisher":"Leder Games","price":2590.00,"coverUrl":"/covers/root.jpg"}
+  ],
+  "page": 1,
+  "size": 10,
+  "totalElements": 25,
+  "totalPages": 3
+}
+```
+
+### Сторінка 2 (остання, неповна: 25 = 10 + 10 + 5)
+
+```bash
+curl "http://localhost:8080/api/games/page?page=2&size=10"
+```
+
+```json
+{
+  "content": [
+    {"id":21,"title":"Уно","publisher":"Mattel","price":290.00,"coverUrl":"/covers/uno.jpg"},
+    {"id":22,"title":"Каскадія","publisher":"Flatout Games","price":1390.00,"coverUrl":"/covers/cascadia.jpg"},
+    {"id":23,"title":"Дюна: Імперія","publisher":"Dire Wolf","price":2390.00,"coverUrl":"/covers/dune-imperium.jpg"},
+    {"id":24,"title":"Тільки одне","publisher":"Repos Production","price":790.00,"coverUrl":"/covers/just-one.jpg"},
+    {"id":25,"title":"Екіпаж","publisher":"KOSMOS","price":490.00,"coverUrl":"/covers/the-crew.jpg"}
+  ],
+  "page": 2,
+  "size": 10,
+  "totalElements": 25,
+  "totalPages": 3
+}
+```
+
+Без параметрів (`/api/games/page`) діє `@PageableDefault(size = 10, sort = "id")`, тобто
+`page=0`, `size=10`, сортування за `id`. Сортування за замовчуванням потрібне: без
+`ORDER BY` PostgreSQL не гарантує порядок рядків, і записи могли б «перескакувати» між сторінками.
+
+## 2. Сортування
+
+Найдорожчі ігри, 5 на сторінці:
+
+```bash
+curl "http://localhost:8080/api/games/page?size=5&sort=price,desc"
+```
+
+```json
+{
+  "content": [
+    {"id":20,"title":"Корені","publisher":"Leder Games","price":2590.00,"coverUrl":"/covers/root.jpg"},
+    {"id":8,"title":"Тераформування Марса","publisher":"FryxGames","price":2490.00,"coverUrl":"/covers/terraforming-mars.jpg"},
+    {"id":23,"title":"Дюна: Імперія","publisher":"Dire Wolf","price":2390.00,"coverUrl":"/covers/dune-imperium.jpg"},
+    {"id":9,"title":"Крила","publisher":"Stonemaier Games","price":2290.00,"coverUrl":"/covers/wingspan.jpg"},
+    {"id":14,"title":"Агрікола","publisher":"Lookout Games","price":2190.00,"coverUrl":"/covers/agricola.jpg"}
+  ],
+  "page": 0,
+  "size": 5,
+  "totalElements": 25,
+  "totalPages": 5
+}
+```
+
+За назвою за абеткою (`asc` можна не писати, це типовий напрям):
+
+```bash
+curl "http://localhost:8080/api/games/page?size=5&sort=title"
+```
+
+Перші 5 назв: `7 чудес`, `Агрікола`, `Азул`, `Вибухові кошенята`, `Джайпур`.
+
+Кілька полів: параметр `sort` повторюють, наприклад `?sort=genre&sort=price,desc`
+(спершу за жанром, а всередині жанру від дорожчих до дешевших).
+
+## 3. Фільтри разом із пагінацією
+
+### За жанром (без урахування регістру), від дешевших
+
+```bash
+curl -G "http://localhost:8080/api/games/page" \
+  --data-urlencode "genre=вечірня" --data-urlencode "sort=price"
+```
+
+```json
+{
+  "content": [
+    {"id":21,"title":"Уно","publisher":"Mattel","price":290.00,"coverUrl":"/covers/uno.jpg"},
+    {"id":12,"title":"Доббль","publisher":"Zygomatic","price":450.00,"coverUrl":"/covers/dobble.jpg"},
+    {"id":13,"title":"Вибухові кошенята","publisher":"Exploding Kittens","price":590.00,"coverUrl":"/covers/exploding-kittens.jpg"},
+    {"id":4,"title":"Кодові імена","publisher":"Czech Games Edition","price":690.00,"coverUrl":"/covers/codenames.jpg"},
+    {"id":24,"title":"Тільки одне","publisher":"Repos Production","price":790.00,"coverUrl":"/covers/just-one.jpg"},
+    {"id":3,"title":"Діксіт","publisher":"Libellud","price":1290.00,"coverUrl":"/covers/dixit.jpg"}
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 6,
+  "totalPages": 1
+}
+```
+
+`totalElements` рахується вже за фільтром: 6 вечірніх ігор, а не всі 25.
+
+### За кількістю гравців
+
+`players=6` залишає ігри, де `minPlayers ≤ 6 ≤ maxPlayers`:
+
+```bash
+curl "http://localhost:8080/api/games/page?players=6"
+```
+
+Результат: `totalElements: 7` — Діксіт, Кодові імена, 7 чудес, Доббль, Містеріум, Уно, Тільки одне.
+
+Обидва фільтри разом:
+
+```bash
+curl -G "http://localhost:8080/api/games/page" --data-urlencode "genre=Для двох" -d players=2
+```
+
+Результат: `totalElements: 2` — Печворк, Джайпур.
+
+### Старий перелік без пагінації (як у 1.2)
+
+`GET /api/games?genre=…` лишився для сумісності. Тепер він працює через похідний метод
+`findByGenreIgnoreCaseOrderById`:
+
+```bash
+curl -G "http://localhost:8080/api/games" --data-urlencode "genre=Для двох"
+```
+
+## 4. SQL-view `quick_games` (ігри до 30 хвилин)
+
+View створює міграція `003`, а застосунок читає його нативним запитом.
+
+```bash
+curl "http://localhost:8080/api/games/quick"
+```
+
+```json
+[
+  {"id":13,"title":"Вибухові кошенята","genre":"Вечірня","playTimeMinutes":15,"price":590.00},
+  {"id":12,"title":"Доббль","genre":"Вечірня","playTimeMinutes":15,"price":450.00},
+  {"id":4,"title":"Кодові імена","genre":"Вечірня","playTimeMinutes":15,"price":690.00},
+  {"id":15,"title":"Кінгдоміно","genre":"Сімейна","playTimeMinutes":15,"price":790.00},
+  {"id":25,"title":"Екіпаж","genre":"Кооперативна","playTimeMinutes":20,"price":490.00},
+  {"id":24,"title":"Тільки одне","genre":"Вечірня","playTimeMinutes":20,"price":790.00},
+  {"id":18,"title":"Ханабі","genre":"Кооперативна","playTimeMinutes":25,"price":390.00},
+  {"id":10,"title":"7 чудес","genre":"Стратегія","playTimeMinutes":30,"price":1790.00},
+  {"id":17,"title":"Джайпур","genre":"Для двох","playTimeMinutes":30,"price":790.00},
+  {"id":3,"title":"Діксіт","genre":"Вечірня","playTimeMinutes":30,"price":1290.00},
+  {"id":16,"title":"Печворк","genre":"Для двох","playTimeMinutes":30,"price":890.00},
+  {"id":11,"title":"Розкіш","genre":"Сімейна","playTimeMinutes":30,"price":1190.00},
+  {"id":21,"title":"Уно","genre":"Вечірня","playTimeMinutes":30,"price":290.00}
+]
+```
+
+## 5. Збережена функція `count_games_by_genre`
+
+```bash
+curl -G "http://localhost:8080/api/games/count" --data-urlencode "genre=Стратегія"
+```
+
+```json
+{"genre":"Стратегія","count":7}
+```
+
+```bash
+curl -G "http://localhost:8080/api/games/count" --data-urlencode "genre=кооперативна"
+```
+
+```json
+{"genre":"кооперативна","count":4}
+```
+
+## 6. CRUD тепер працює з PostgreSQL
+
+### Створити: 201, id = 26
 
 ```bash
 curl -i -X POST http://localhost:8080/api/games \
   -H "Content-Type: application/json" \
   -d '{
-    "title": "Азул",
-    "publisher": "Plan B Games",
-    "genre": "Сімейна",
-    "price": 1450.00,
+    "title": "Кланк!",
+    "publisher": "Dire Wolf",
+    "genre": "Стратегія",
+    "price": 1890.00,
     "minPlayers": 2,
     "maxPlayers": 4,
-    "playTimeMinutes": 45,
-    "minAge": 8,
-    "coverUrl": "/covers/azul.jpg",
-    "description": "Викладайте візерунки з кольорової плитки, щоб прикрасити стіни королівського палацу."
+    "playTimeMinutes": 60,
+    "minAge": 12,
+    "coverUrl": "/covers/clank.jpg",
+    "description": "Пробирайтесь у підземелля дракона по скарби й намагайтеся не шуміти."
   }'
 ```
 
-Очікувано: `HTTP/1.1 201` і створена гра з призначеним `id`:
-```json
-{
-  "id": 6,
-  "title": "Азул",
-  "publisher": "Plan B Games",
-  "genre": "Сімейна",
-  "price": 1450.00,
-  "minPlayers": 2,
-  "maxPlayers": 4,
-  "playTimeMinutes": 45,
-  "minAge": 8,
-  "coverUrl": "/covers/azul.jpg",
-  "description": "Викладайте візерунки з кольорової плитки, щоб прикрасити стіни королівського палацу."
-}
+```
+HTTP/1.1 201
+{"id":26,"title":"Кланк!","publisher":"Dire Wolf","genre":"Стратегія","price":1890.00,"minPlayers":2,"maxPlayers":4,"playTimeMinutes":60,"minAge":12,"coverUrl":"/covers/clank.jpg","description":"Пробирайтесь у підземелля дракона по скарби й намагайтеся не шуміти."}
 ```
 
-## 5. Оновити гру (PUT → 200 OK)
+`id = 26`, бо seed-міграція наприкінці виконує `ALTER TABLE board_games ALTER COLUMN id RESTART WITH 26`.
+Без цього IDENTITY-лічильник почав би з 1, і вставка впала б на дублікаті ключа.
+
+### Оновити: 200
 
 ```bash
-curl -i -X PUT http://localhost:8080/api/games/1 \
+curl -i -X PUT http://localhost:8080/api/games/26 \
   -H "Content-Type: application/json" \
   -d '{
-    "title": "Каркасон: Нове видання",
-    "publisher": "Hans im Glück",
-    "genre": "Сімейна",
-    "price": 1250.00,
+    "title": "Кланк! У космосі",
+    "publisher": "Dire Wolf",
+    "genre": "Стратегія",
+    "price": 1990.00,
     "minPlayers": 2,
-    "maxPlayers": 5,
-    "playTimeMinutes": 45,
-    "minAge": 7,
-    "coverUrl": "/covers/carcassonne.jpg",
-    "description": "Оновлене видання класичної гри з тайлами."
+    "maxPlayers": 4,
+    "playTimeMinutes": 60,
+    "minAge": 12,
+    "coverUrl": "/covers/clank-in-space.jpg",
+    "description": "Космічна версія: пробирайтесь на корабель лорда Еракса."
   }'
 ```
 
-Очікувано: `HTTP/1.1 200` і оновлена гра:
+```
+HTTP/1.1 200
+{"id":26,"title":"Кланк! У космосі","publisher":"Dire Wolf","genre":"Стратегія","price":1990.00,"minPlayers":2,"maxPlayers":4,"playTimeMinutes":60,"minAge":12,"coverUrl":"/covers/clank-in-space.jpg","description":"Космічна версія: пробирайтесь на корабель лорда Еракса."}
+```
+
+`PUT /api/games/999` повертає `404`.
+
+### Видалити: 204, потім 404
+
+```bash
+curl -i -X DELETE http://localhost:8080/api/games/26   # 204
+curl -i http://localhost:8080/api/games/26             # 404
+curl -i -X DELETE http://localhost:8080/api/games/26   # 404
+```
+
+## 7. Дані в БД через `psql`
+
+```bash
+docker exec -it boardgames-postgres psql -U boardgames -d boardgames
+```
+
+```
+boardgames=# \dt
+                  List of relations
+ Schema |         Name          | Type  |   Owner
+--------+-----------------------+-------+------------
+ public | board_games           | table | boardgames
+ public | databasechangelog     | table | boardgames
+ public | databasechangeloglock | table | boardgames
+
+boardgames=# \dv
+            List of relations
+ Schema |    Name     | Type |   Owner
+--------+-------------+------+------------
+ public | quick_games | view | boardgames
+
+boardgames=# SELECT id, author, filename FROM databasechangelog ORDER BY orderexecuted;
+                    id                    |   author   |                             filename
+------------------------------------------+------------+-------------------------------------------------------------------
+ 001-create-board-games                   | boardgames | db/changelog/changes/001-create-board-games.yaml
+ 002-seed-board-games                     | boardgames | db/changelog/changes/002-seed-board-games.yaml
+ 003-create-quick-games-view              | boardgames | db/changelog/changes/003-quick-games-view-and-count-function.yaml
+ 003-create-count-games-by-genre-function | boardgames | db/changelog/changes/003-quick-games-view-and-count-function.yaml
+
+boardgames=# SELECT count(*) FROM board_games;
+ count
+-------
+    25
+
+boardgames=# SELECT * FROM quick_games ORDER BY play_time_minutes, title LIMIT 3;
+ id |       title       |  genre  | play_time_minutes | price
+----+-------------------+---------+-------------------+--------
+ 13 | Вибухові кошенята | Вечірня |                15 | 590.00
+ 12 | Доббль            | Вечірня |                15 | 450.00
+  4 | Кодові імена      | Вечірня |                15 | 690.00
+
+boardgames=# SELECT count_games_by_genre('Вечірня');
+ count_games_by_genre
+----------------------
+                    6
+```
+
+## 8. Дані переживають перезапуск
+
+1. Створіть гру через `POST` (у прикладі вона отримала `id = 27`).
+2. Зупиніть застосунок (Ctrl+C) і запустіть знову.
+3. `curl http://localhost:8080/api/games/27` повертає ту саму гру:
+   `{"id":27,"title":"Азул: Вітражі Синтри",...}`.
+
+У лозі другого запуску Liquibase нічого не застосовує повторно: усі 4 changeSet'и вже записані в
+`DATABASECHANGELOG`.
+
+```
+Run:                          0
+Previously run:               4
+```
+
+## 9. Той самий застосунок без БД (профіль `inmemory`)
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.profiles=inmemory
+```
+
+Docker не потрібен. Datasource, Liquibase і JPA вимкнено в `application-inmemory.yaml`, а
+сховищем стає `InMemoryBoardGameRepository` з 5 стартовими іграми від `BoardGameSeeder`.
+Сервіс і контролер ті самі:
+
+```bash
+curl "http://localhost:8080/api/games/page?size=2&sort=price,desc"
+```
+
 ```json
 {
-  "id": 1,
-  "title": "Каркасон: Нове видання",
-  "publisher": "Hans im Glück",
-  "genre": "Сімейна",
-  "price": 1250.00,
-  "minPlayers": 2,
-  "maxPlayers": 5,
-  "playTimeMinutes": 45,
-  "minAge": 7,
-  "coverUrl": "/covers/carcassonne.jpg",
-  "description": "Оновлене видання класичної гри з тайлами."
+  "content": [
+    {"id":5,"title":"Квиток на потяг: Європа","publisher":"Days of Wonder","price":1990.00,"coverUrl":"/covers/ticket-to-ride-europe.jpg"},
+    {"id":2,"title":"Колонізатори","publisher":"KOSMOS","price":1690.00,"coverUrl":"/covers/catan.jpg"}
+  ],
+  "page": 0,
+  "size": 2,
+  "totalElements": 5,
+  "totalPages": 3
 }
-```
-
-## 6. Оновити неіснуючу гру → 404
-
-```bash
-curl -i -X PUT http://localhost:8080/api/games/999 \
-  -H "Content-Type: application/json" \
-  -d '{ "title": "X", "publisher": "Y", "genre": "Z", "price": 1 }'
-```
-
-Очікувано: `HTTP/1.1 404`, тіло:
-```json
-{ "timestamp": "...", "status": 404, "error": "Not Found", "path": "/api/games/999" }
-```
-
-## 7. Видалити гру (DELETE → 204 No Content)
-
-```bash
-curl -i -X DELETE http://localhost:8080/api/games/2
-```
-
-Очікувано: `HTTP/1.1 204` без тіла. Після цього `curl -i http://localhost:8080/api/games/2`
-повертає `404`.
-
-## 8. Видалити неіснуючу гру → 404
-
-```bash
-curl -i -X DELETE http://localhost:8080/api/games/999
-```
-
-Очікувано: `HTTP/1.1 404`.
-
----
-
-## Перелік після кроків 4–7
-
-```bash
-curl http://localhost:8080/api/games
-```
-
-```json
-[
-  { "id": 1, "title": "Каркасон: Нове видання", "publisher": "Hans im Glück", "price": 1250.00, "coverUrl": "/covers/carcassonne.jpg" },
-  { "id": 3, "title": "Діксіт", "publisher": "Libellud", "price": 1290.00, "coverUrl": "/covers/dixit.jpg" },
-  { "id": 4, "title": "Кодові імена", "publisher": "Czech Games Edition", "price": 690.00, "coverUrl": "/covers/codenames.jpg" },
-  { "id": 5, "title": "Квиток на потяг: Європа", "publisher": "Days of Wonder", "price": 1990.00, "coverUrl": "/covers/ticket-to-ride-europe.jpg" },
-  { "id": 6, "title": "Азул", "publisher": "Plan B Games", "price": 1450.00, "coverUrl": "/covers/azul.jpg" }
-]
 ```

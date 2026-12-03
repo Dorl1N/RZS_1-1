@@ -1,9 +1,13 @@
 package com.ua.boardgames.service.mapper;
 
 import com.ua.boardgames.domain.BoardGame;
+import com.ua.boardgames.repository.BoardGameRepository.QuickGameRow;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
 import com.ua.boardgames.web.dto.BoardGameRequest;
+import com.ua.boardgames.web.dto.PageDto;
+import com.ua.boardgames.web.dto.QuickGameDto;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,6 +25,20 @@ public class BoardGameMapper {
         return new BoardGameDetailDto(g.getId(), g.getTitle(), g.getPublisher(), g.getGenre(),
                 g.getPrice(), g.getMinPlayers(), g.getMaxPlayers(), g.getPlayTimeMinutes(),
                 g.getMinAge(), g.getCoverUrl(), g.getDescription());
+    }
+
+    /** Spring {@code Page<BoardGame>} → власний {@code PageDto} карток із метаданими сторінки. */
+    public PageDto<BoardGameCardDto> toCardPage(Page<BoardGame> page) {
+        return new PageDto<>(
+                page.getContent().stream().map(this::toCard).toList(),
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages());
+    }
+
+    public QuickGameDto toQuickGame(QuickGameRow row) {
+        return new QuickGameDto(row.id(), row.title(), row.genre(), row.playTimeMinutes(), row.price());
     }
 
     public BoardGame toDomain(BoardGameRequest r) {

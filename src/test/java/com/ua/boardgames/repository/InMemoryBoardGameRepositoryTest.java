@@ -1,0 +1,64 @@
+package com.ua.boardgames.repository;
+
+import com.ua.boardgames.domain.BoardGame;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+
+import java.math.BigDecimal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * UNIT-тест in-memory реалізації: вона має поводитися як JPA-версія (профіль inmemory).
+ */
+class InMemoryBoardGameRepositoryTest {
+
+    private final InMemoryBoardGameRepository repository = new InMemoryBoardGameRepository();
+
+    private void givenGame(String title, String genre, String price, int minPlayers, int maxPlayers, int minutes) {
+        repository.save(new BoardGame(null, title, "Видавець", genre, new BigDecimal(price),
+                minPlayers, maxPlayers, minutes, 8, "/covers/test.jpg", "Опис"));
+    }
+
+    @Test
+    void findPage_slicesAndCountsTotals() {
+        for (int i = 1; i <= 25; i++) {
+            givenGame("Гра " + i, "Сімейна", "100.00", 2, 4, 40);
+        }
+
+        Page<BoardGame> page = repository.findPage(null, null, PageRequest.of(2, 10, Sort.by("id")));
+
+        assertThat(page.getContent()).hasSize(5);
+        assertThat(page.getTotalElements()).isEqualTo(25);
+        assertThat(page.getTotalPages()).isEqualTo(3);
+    }
+
+    @Test
+    void findPage_sortsAndFilters() {
+        givenGame("Дешева", "Вечірня", "290.00", 2, 10, 30);
+        givenGame("Дорога", "Вечірня", "1290.00", 3, 8, 30);
+        givenGame("Стратегія", "Стратегія", "2590.00", 2, 4, 90);
+
+        Page<BoardGame> page = repository.findPage("вечірня", 2,
+                PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "price")));
+
+        assertThat(page.getContent()).extracting(BoardGame::getTitle).containsExactly("Дешева");
+
+        Page<BoardGame> allByPrice = repository.findPage(null, null,
+                PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "price")));
+        assertThat(allByPrice.getContent()).extracting(BoardGame::getTitle)
+                .containsExactly("Стратегія", "Дорога", "Дешева");
+    }
+
+    @Test
+    void quickGamesAndCountMatchViewAndFunction() {
+        givenGame("Довга", "Стратегія", "2490.00", 1, 5, 120);
+        givenGame("Швидка", "Вечірня", "690.00", 2, 8, 15);
+
+        assertThat(repository.findQuickGames()).extracting(BoardGameRepository.QuickGameRow::title)
+                .containsExactly("Швидка");
+        assertThat(repository.countByGenreFunction("стратегія")).isEqualTo(1);
+    }
+}

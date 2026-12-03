@@ -115,6 +115,72 @@ class BoardGameApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void page_size10_overTwentyFiveGames_returnsTenAndTotals() throws Exception {
+        for (int i = 1; i <= 25; i++) {
+            givenGame("Гра " + i, "Сімейна", String.valueOf(100 + i));
+        }
+
+        mockMvc.perform(get("/api/games/page").param("page", "0").param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(10))
+                .andExpect(jsonPath("$.content[0].title").value("Гра 1"))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(10))
+                .andExpect(jsonPath("$.totalElements").value(25))
+                .andExpect(jsonPath("$.totalPages").value(3));
+
+        mockMvc.perform(get("/api/games/page").param("page", "1").param("size", "10"))
+                .andExpect(jsonPath("$.content[0].title").value("Гра 11"));
+
+        mockMvc.perform(get("/api/games/page").param("page", "2").param("size", "10"))
+                .andExpect(jsonPath("$.content.length()").value(5));
+    }
+
+    @Test
+    void page_withoutParams_usesDefaults() throws Exception {
+        for (int i = 1; i <= 12; i++) {
+            givenGame("Гра " + i, "Сімейна", "100.00");
+        }
+
+        mockMvc.perform(get("/api/games/page"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(10))
+                .andExpect(jsonPath("$.content.length()").value(10))
+                .andExpect(jsonPath("$.totalPages").value(2));
+    }
+
+    @Test
+    void page_sortsByPriceDescending_andFiltersByGenre() throws Exception {
+        givenGame("Уно", "Вечірня", "290.00");
+        givenGame("Діксіт", "Вечірня", "1290.00");
+        givenGame("Корені", "Стратегія", "2590.00");
+
+        mockMvc.perform(get("/api/games/page").param("sort", "price,desc"))
+                .andExpect(jsonPath("$.content[0].title").value("Корені"))
+                .andExpect(jsonPath("$.content[2].title").value("Уно"));
+
+        mockMvc.perform(get("/api/games/page").param("genre", "вечірня").param("sort", "price,desc"))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].title").value("Діксіт"));
+    }
+
+    @Test
+    void quick_readsViewAndCount_callsFunction() throws Exception {
+        givenGame("Уно", "Вечірня", "290.00");        // 30 хв → потрапляє у view
+        givenGame("Діксіт", "Вечірня", "1290.00");    // 30 хв → потрапляє у view
+
+        mockMvc.perform(get("/api/games/quick"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].playTimeMinutes").value(30));
+
+        mockMvc.perform(get("/api/games/count").param("genre", "Вечірня"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.genre").value("Вечірня"))
+                .andExpect(jsonPath("$.count").value(2));
+    }
+
+    @Test
     void delete_removesRow_thenGetReturns404() throws Exception {
         long id = givenGame("Уно", "Вечірня", "290.00");
 

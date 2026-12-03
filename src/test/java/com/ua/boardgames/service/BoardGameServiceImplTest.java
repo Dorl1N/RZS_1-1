@@ -7,7 +7,15 @@ import com.ua.boardgames.service.mapper.BoardGameMapper;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
 import com.ua.boardgames.web.dto.BoardGameRequest;
+import com.ua.boardgames.web.dto.GenreCountDto;
+import com.ua.boardgames.web.dto.PageDto;
+import com.ua.boardgames.web.dto.QuickGameDto;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -151,5 +159,51 @@ class BoardGameServiceImplTest {
 
         assertThatThrownBy(() -> service.delete(999L))
                 .isInstanceOf(BoardGameNotFoundException.class);
+    }
+
+    // --- 2.3: пагінація, view, функція ---
+
+    @Test
+    void findPage_mapsSpringPageToPageDto() {
+        Pageable pageable = PageRequest.of(1, 2, Sort.by("price"));
+        // сторінка 1 по 2 елементи з 5 загалом → 3 сторінки
+        when(repository.findPage(null, null, pageable))
+                .thenReturn(new PageImpl<>(List.of(sampleGame()), pageable, 5));
+
+        PageDto<BoardGameCardDto> page = service.findPage(null, null, pageable);
+
+        assertThat(page.content()).extracting(BoardGameCardDto::title).containsExactly("Каркасон");
+        assertThat(page.page()).isEqualTo(1);
+        assertThat(page.size()).isEqualTo(2);
+        assertThat(page.totalElements()).isEqualTo(5);
+        assertThat(page.totalPages()).isEqualTo(3);
+    }
+
+    @Test
+    void findPage_blankGenreMeansNoFilter() {
+        Pageable pageable = PageRequest.of(0, 10);
+        when(repository.findPage(null, 4, pageable)).thenReturn(Page.empty(pageable));
+
+        service.findPage("  ", 4, pageable);
+
+        verify(repository).findPage(null, 4, pageable);
+    }
+
+    @Test
+    void findQuickGames_mapsViewRows() {
+        when(repository.findQuickGames()).thenReturn(List.of(new BoardGameRepository.QuickGameRow(
+                4L, "Кодові імена", "Вечірня", 15, new BigDecimal("690.00"))));
+
+        List<QuickGameDto> quick = service.findQuickGames();
+
+        assertThat(quick).containsExactly(
+                new QuickGameDto(4L, "Кодові імена", "Вечірня", 15, new BigDecimal("690.00")));
+    }
+
+    @Test
+    void countByGenre_returnsFunctionResult() {
+        when(repository.countByGenreFunction("Вечірня")).thenReturn(6L);
+
+        assertThat(service.countByGenre("Вечірня")).isEqualTo(new GenreCountDto("Вечірня", 6));
     }
 }

@@ -1,7 +1,10 @@
 package com.ua.boardgames.repository;
 
 import com.ua.boardgames.domain.BoardGame;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,6 +22,22 @@ public interface BoardGameRepository {
 
     List<BoardGame> findByGenre(String genre);
 
+    /**
+     * Одна сторінка ігор з опційними фільтрами (null = фільтр не застосовується).
+     *
+     * @param genre    жанр без урахування регістру
+     * @param players  кількість гравців: лишаються ігри, де minPlayers ≤ players ≤ maxPlayers
+     * @param pageable номер і розмір сторінки + сортування
+     * @return сторінка з метаданими (загальна кількість записів і сторінок)
+     */
+    Page<BoardGame> findPage(String genre, Integer players, Pageable pageable);
+
+    /** Рядки SQL-view quick_games — ігри, партія в які триває до 30 хвилин. */
+    List<QuickGameRow> findQuickGames();
+
+    /** Кількість ігор жанру, порахована збереженою функцією count_games_by_genre у БД. */
+    long countByGenreFunction(String genre);
+
     Optional<BoardGame> findById(Long id);
 
     BoardGame save(BoardGame game);
@@ -33,4 +52,8 @@ public interface BoardGameRepository {
      * сховища й сам створює свої дані.
      */
     void deleteAll();
+
+    /** Рядок view quick_games — лише ті колонки, які view повертає. */
+    record QuickGameRow(Long id, String title, String genre, Integer playTimeMinutes, BigDecimal price) {
+    }
 }

@@ -4,9 +4,12 @@ import com.ua.boardgames.domain.BoardGame;
 import com.ua.boardgames.repository.BoardGameRepository;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +43,33 @@ public class JpaBoardGameRepositoryAdapter implements BoardGameRepository {
     @Override
     public List<BoardGame> findByGenre(String genre) {
         return jpa.findByGenreIgnoreCaseOrderById(genre);
+    }
+
+    @Override
+    public Page<BoardGame> findPage(String genre, Integer players, Pageable pageable) {
+        return jpa.findPage(genre, players, pageable);
+    }
+
+    @Override
+    public List<QuickGameRow> findQuickGames() {
+        return jpa.findQuickGamesView().stream()
+                .map(JpaBoardGameRepositoryAdapter::toQuickGameRow)
+                .toList();
+    }
+
+    /** Object[] {id, title, genre, play_time_minutes, price} → типізований рядок. */
+    private static QuickGameRow toQuickGameRow(Object[] row) {
+        return new QuickGameRow(
+                ((Number) row[0]).longValue(),
+                (String) row[1],
+                (String) row[2],
+                ((Number) row[3]).intValue(),
+                (BigDecimal) row[4]);
+    }
+
+    @Override
+    public long countByGenreFunction(String genre) {
+        return jpa.countByGenreFunction(genre);
     }
 
     @Override

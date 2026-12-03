@@ -7,6 +7,10 @@ import com.ua.boardgames.service.mapper.BoardGameMapper;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
 import com.ua.boardgames.web.dto.BoardGameRequest;
+import com.ua.boardgames.web.dto.GenreCountDto;
+import com.ua.boardgames.web.dto.PageDto;
+import com.ua.boardgames.web.dto.QuickGameDto;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -28,6 +32,22 @@ public class BoardGameServiceImpl implements BoardGameService {
                 ? repository.findAll()
                 : repository.findByGenre(genre);
         return games.stream().map(mapper::toCard).toList();
+    }
+
+    @Override
+    public PageDto<BoardGameCardDto> findPage(String genre, Integer players, Pageable pageable) {
+        String genreFilter = (genre == null || genre.isBlank()) ? null : genre.trim();
+        return mapper.toCardPage(repository.findPage(genreFilter, players, pageable));
+    }
+
+    @Override
+    public List<QuickGameDto> findQuickGames() {
+        return repository.findQuickGames().stream().map(mapper::toQuickGame).toList();
+    }
+
+    @Override
+    public GenreCountDto countByGenre(String genre) {
+        return new GenreCountDto(genre, repository.countByGenreFunction(genre));
     }
 
     @Override

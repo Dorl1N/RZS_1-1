@@ -27,7 +27,25 @@ class LiquibaseMigrationIntegrationTest extends AbstractIntegrationTest {
         List<String> applied = jdbc.queryForList(
                 "SELECT id FROM databasechangelog ORDER BY orderexecuted", String.class);
 
-        assertThat(applied).contains("001-create-board-games", "002-seed-board-games");
+        assertThat(applied).containsExactly(
+                "001-create-board-games",
+                "002-seed-board-games",
+                "003-create-quick-games-view",
+                "003-create-count-games-by-genre-function");
+    }
+
+    @Test
+    void migrationCreatesViewAndFunction() {
+        Integer views = jdbc.queryForObject(
+                "SELECT count(*) FROM information_schema.views "
+                        + "WHERE table_schema = 'public' AND table_name = 'quick_games'",
+                Integer.class);
+        Integer functions = jdbc.queryForObject(
+                "SELECT count(*) FROM pg_proc WHERE proname = 'count_games_by_genre'",
+                Integer.class);
+
+        assertThat(views).isEqualTo(1);
+        assertThat(functions).isEqualTo(1);
     }
 
     @Test

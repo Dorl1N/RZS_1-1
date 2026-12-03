@@ -5,9 +5,15 @@ import com.ua.boardgames.service.BoardGameService;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
 import com.ua.boardgames.web.dto.BoardGameRequest;
+import com.ua.boardgames.web.dto.GenreCountDto;
+import com.ua.boardgames.web.dto.PageDto;
+import com.ua.boardgames.web.dto.QuickGameDto;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -15,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -152,5 +159,76 @@ class BoardGameControllerTest {
 
         mockMvc.perform(delete("/api/games/999"))
                 .andExpect(status().isNotFound());
+    }
+
+    // --- 2.3: пагінація і сортування ---
+
+    private Pageable capturePageable() {
+        ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+        verify(boardGameService).findPage(any(), any(), captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    void page_buildsPageableFromRequestParams() throws Exception {
+        when(boardGameService.findPage(any(), any(), any()))
+                .thenReturn(new PageDto<>(List.of(), 1, 5, 25, 5));
+
+        mockMvc.perform(get("/api/games/page")
+                        .param("page", "1")
+                        .param("size", "5")
+                        .param("sort", "price,desc")
+                        .param("sort", "title"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.totalElements").value(25))
+                .andExpect(jsonPath("$.totalPages").value(5));
+
+        Pageable pageable = capturePageable();
+        assertThat(pageable.getPageNumber()).isEqualTo(1);
+        assertThat(pageable.getPageSize()).isEqualTo(5);
+        assertThat(pageable.getSort()).containsExactly(
+                Sort.Order.desc("price"), Sort.Order.asc("title"));
+    }
+
+    @Test
+    void page_withoutParams_usesPageableDefault() throws Exception {
+        when(boardGameService.findPage(any(), any(), any()))
+                .thenReturn(new PageDto<>(List.of(), 0, 10, 0, 0));
+
+        mockMvc.perform(get("/api/games/page")).andExpect(status().isOk());
+
+        Pageable pageable = capturePageable();
+        assertThat(pageable.getPageNumber()).isZero();
+        assertThat(pageable.getPageSize()).isEqualTo(10);
+        assertThat(pageable.getSort()).containsExactly(Sort.Order.asc("id"));
+    }
+
+    @Test
+    void page_passesFiltersToService() throws Exception {
+        when(boardGameService.findPage(any(), any(), any()))
+                .thenReturn(new PageDto<>(List.of(
+                        new BoardGameCardDto(3L, "Діксіт", "Libellud", new BigDecimal("1290.00"), "/covers/dixit.jpg")),
+                        0, 10, 1, 1));
+
+        mockMvc.perform(get("/api/games/page").param("genre", "Вечірня").param("players", "4"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].title").value("Діксіт"));
+
+        verify(boardGameService).findPage(eq("Вечірня"), eq(4), any(Pageable.class));
+    }
+
+    @Test
+    void quickAndCount_returnServiceResults() throws Exception {
+        when(boardGameService.findQuickGames()).thenReturn(List.of(
+                new QuickGameDto(4L, "Кодові імена", "Вечірня", 15, new BigDecimal("690.00"))));
+        when(boardGameService.countByGenre("Вечірня")).thenReturn(new GenreCountDto("Вечірня", 6));
+
+        mockMvc.perform(get("/api/games/quick"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].playTimeMinutes").value(15));
+        mockMvc.perform(get("/api/games/count").param("genre", "Вечірня"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(6));
     }
 }

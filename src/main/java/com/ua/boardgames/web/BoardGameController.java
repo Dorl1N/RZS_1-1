@@ -4,6 +4,11 @@ import com.ua.boardgames.service.BoardGameService;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
 import com.ua.boardgames.web.dto.BoardGameRequest;
+import com.ua.boardgames.web.dto.GenreCountDto;
+import com.ua.boardgames.web.dto.PageDto;
+import com.ua.boardgames.web.dto.QuickGameDto;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -23,6 +28,9 @@ import java.util.List;
  * REST API каталогу настільних ігор — повний CRUD.
  *
  *   GET    /api/games?genre=…  → перелік карток (фільтр за жанром — необов'язковий)
+ *   GET    /api/games/page     → сторінка карток (?page=&size=&sort=, фільтри ?genre=&players=)
+ *   GET    /api/games/quick    → ігри до 30 хв (SQL-view quick_games)
+ *   GET    /api/games/count    → кількість ігор жанру (збережена функція), ?genre=…
  *   GET    /api/games/{id}     → одна гра з деталями (404, якщо немає)
  *   POST   /api/games          → створити гру (201)
  *   PUT    /api/games/{id}     → оновити гру (200 / 404)
@@ -41,6 +49,34 @@ public class BoardGameController {
     @GetMapping
     public List<BoardGameCardDto> list(@RequestParam(required = false) String genre) {
         return boardGameService.findAll(genre);
+    }
+
+    /**
+     * Пагінований і сортований перелік. Spring сам збирає {@link Pageable} з параметрів:
+     *   ?page=  номер сторінки з 0
+     *   ?size=  розмір сторінки
+     *   ?sort=  поле[,asc|desc]; можна кілька: ?sort=genre&sort=price,desc
+     * Без параметрів діє {@code @PageableDefault}: page=0, size=10, сортування за id
+     * (без ORDER BY порядок рядків у PostgreSQL не гарантований, і сторінки «пливли б»).
+     * Додаткові фільтри (опційні): ?genre= (без урахування регістру), ?players=.
+     */
+    @GetMapping("/page")
+    public PageDto<BoardGameCardDto> page(@RequestParam(required = false) String genre,
+                                          @RequestParam(required = false) Integer players,
+                                          @PageableDefault(size = 10, sort = "id") Pageable pageable) {
+        return boardGameService.findPage(genre, players, pageable);
+    }
+
+    /** Ігри до 30 хвилин — читання SQL-view quick_games. */
+    @GetMapping("/quick")
+    public List<QuickGameDto> quick() {
+        return boardGameService.findQuickGames();
+    }
+
+    /** Кількість ігор жанру — виклик збереженої функції count_games_by_genre. */
+    @GetMapping("/count")
+    public GenreCountDto countByGenre(@RequestParam String genre) {
+        return boardGameService.countByGenre(genre);
     }
 
     @GetMapping("/{id}")
