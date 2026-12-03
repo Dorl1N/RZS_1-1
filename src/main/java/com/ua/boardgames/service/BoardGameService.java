@@ -29,6 +29,13 @@ public interface BoardGameService {
      */
     PageDto<BoardGameCardDto> findPage(String genre, Integer players, Pageable pageable);
 
+    /**
+     * Повнотекстовий пошук ігор за словами (назва, жанр, опис), найрелевантніші першими.
+     *
+     * @param q слова для пошуку; порожній або з самих пробілів запит дає порожній список
+     */
+    List<BoardGameCardDto> search(String q);
+
     /** Ігри до 30 хвилин — із SQL-view quick_games. */
     List<QuickGameDto> findQuickGames();
 

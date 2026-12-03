@@ -1,14 +1,15 @@
-# PostgreSQL для магазину настільних ігор.
+# PostgreSQL для магазину настільних ігор (практичне 2.5).
 # Запуск:   docker compose up -d
 # Зупинка:  docker compose down        (том лишається — дані зберігаються)
 # Скинути:  docker compose down -v     (видалити том разом із даними)
 #
 # Порт на хості — 5433, щоб не конфліктувати з іншим Postgres на стандартному 5432
-# (наприклад, з еталонним amazonua-postgres викладача).
+# (наприклад, з еталонним amazonua-postgres викладача). БД із проєкту 2.3 використовує той
+# самий порт, тож перед запуском цієї зупиніть ту: docker compose down у RZS_2-3.
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: boardgames-postgres
+    container_name: boardgames-2-5-postgres
     environment:
       POSTGRES_DB: boardgames
       POSTGRES_USER: boardgames

@@ -51,6 +51,11 @@ public class JpaBoardGameRepositoryAdapter implements BoardGameRepository {
     }
 
     @Override
+    public List<BoardGame> search(String query) {
+        return jpa.searchFullText(query);
+    }
+
+    @Override
     public List<QuickGameRow> findQuickGames() {
         return jpa.findQuickGamesView().stream()
                 .map(JpaBoardGameRepositoryAdapter::toQuickGameRow)

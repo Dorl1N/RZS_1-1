@@ -1,0 +1,75 @@
+# Зміна 004 — повнотекстовий пошук (Full-Text Search) PostgreSQL.
+#
+# Новий changeSet, а не правка 001–003: ті вже застосовані, і зміна змінила б їхній checksum.
+#
+# search_vector (tsvector) — заздалегідь розібраний на слова текст гри. Кожне слово має
+# позначку ваги, щоб ts_rank ставив вище ті ігри, де слово трапилось у важливішому полі:
+#   A — назва, B — жанр, C — опис.
+# Конфігурація 'simple' лише розбиває текст на слова й переводить у нижній регістр, без
+# стемінгу: вбудованої конфігурації для української немає. Тому «стратегії» НЕ знайде
+# «Стратегія» — шукати треба тією самою формою слова.
+#
+# search_vector НЕ мапиться в @Entity: це суто БД-колонка. Hibernate (ddl-auto=validate)
+# перевіряє лише колонки, оголошені в сутності, тож зайва колонка йому не заважає.
+databaseChangeLog:
+  - changeSet:
+      id: 004-fts-search-vector
+      author: boardgames
+      changes:
+        # 1) стовпець tsvector
+        - sql:
+            sql: ALTER TABLE board_games ADD COLUMN search_vector tsvector
+
+        # 2) функція, що будує вектор із полів гри. Один вираз і для початкового заповнення,
+        #    і для тригера, тож вони не можуть розійтися.
+        - sql:
+            splitStatements: false
+            sql: |
+              CREATE OR REPLACE FUNCTION board_games_search_vector(p_title text, p_genre text, p_description text)
+              RETURNS tsvector
+              LANGUAGE sql
+              IMMUTABLE
+              AS $$
+                SELECT setweight(to_tsvector('simple', coalesce(p_title, '')), 'A')
+                    || setweight(to_tsvector('simple', coalesce(p_genre, '')), 'B')
+                    || setweight(to_tsvector('simple', coalesce(p_description, '')), 'C');
+              $$;
+
+        # 3) заповнити вектор для наявних рядків (25 стартових ігор)
+        - sql:
+            sql: UPDATE board_games SET search_vector = board_games_search_vector(title, genre, description)
+
+        # 4) GIN-індекс: оператор @@ шукає по індексу, а не перебирає всю таблицю
+        - sql:
+            sql: CREATE INDEX idx_board_games_search_vector ON board_games USING GIN (search_vector)
+
+        # 5) тригер: перед INSERT і перед UPDATE полів, з яких будується вектор, перерахувати
+        #    search_vector, щоб він завжди відповідав поточному тексту гри
+        - sql:
+            splitStatements: false
+            sql: |
+              CREATE OR REPLACE FUNCTION board_games_search_vector_trigger()
+              RETURNS trigger
+              LANGUAGE plpgsql
+              AS $$
+              BEGIN
+                NEW.search_vector := board_games_search_vector(NEW.title, NEW.genre, NEW.description);
+                RETURN NEW;
+              END;
+              $$;
+        - sql:
+            sql: >-
+              CREATE TRIGGER trg_board_games_search_vector
+              BEFORE INSERT OR UPDATE OF title, genre, description ON board_games
+              FOR EACH ROW EXECUTE FUNCTION board_games_search_vector_trigger()
+      rollback:
+        - sql:
+            sql: DROP TRIGGER IF EXISTS trg_board_games_search_vector ON board_games
+        - sql:
+            sql: DROP FUNCTION IF EXISTS board_games_search_vector_trigger()
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_board_games_search_vector
+        - sql:
+            sql: ALTER TABLE board_games DROP COLUMN IF EXISTS search_vector
+        - sql:
+            sql: DROP FUNCTION IF EXISTS board_games_search_vector(text, text, text)

@@ -31,7 +31,26 @@ class LiquibaseMigrationIntegrationTest extends AbstractIntegrationTest {
                 "001-create-board-games",
                 "002-seed-board-games",
                 "003-create-quick-games-view",
-                "003-create-count-games-by-genre-function");
+                "003-create-count-games-by-genre-function",
+                "004-fts-search-vector");
+    }
+
+    @Test
+    void ftsMigration_addsVectorColumnGinIndexAndTrigger() {
+        String columnType = jdbc.queryForObject(
+                "SELECT data_type FROM information_schema.columns "
+                        + "WHERE table_name = 'board_games' AND column_name = 'search_vector'",
+                String.class);
+        String indexDef = jdbc.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_board_games_search_vector'",
+                String.class);
+        Integer triggers = jdbc.queryForObject(
+                "SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_board_games_search_vector'",
+                Integer.class);
+
+        assertThat(columnType).isEqualTo("tsvector");
+        assertThat(indexDef).contains("USING gin (search_vector)");
+        assertThat(triggers).isEqualTo(1);
     }
 
     @Test

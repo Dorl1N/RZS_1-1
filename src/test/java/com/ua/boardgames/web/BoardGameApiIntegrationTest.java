@@ -181,6 +181,28 @@ class BoardGameApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void search_findsCreatedGameByWord_andReflectsUpdates() throws Exception {
+        long id = givenGame("Каркасон", "Сімейна", "1150.00");
+        givenGame("Діксіт", "Вечірня", "1290.00");
+
+        mockMvc.perform(get("/api/games/search").param("q", "каркасон"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(id));
+
+        // PUT змінює назву → тригер перераховує search_vector
+        mockMvc.perform(put("/api/games/{id}", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request("Азул", "Сімейна", "1450.00"))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/games/search").param("q", "каркасон"))
+                .andExpect(jsonPath("$.length()").value(0));
+        mockMvc.perform(get("/api/games/search").param("q", "азул"))
+                .andExpect(jsonPath("$[0].id").value(id));
+    }
+
+    @Test
     void delete_removesRow_thenGetReturns404() throws Exception {
         long id = givenGame("Уно", "Вечірня", "290.00");
 

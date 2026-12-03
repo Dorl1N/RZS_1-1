@@ -41,6 +41,14 @@ public class BoardGameServiceImpl implements BoardGameService {
     }
 
     @Override
+    public List<BoardGameCardDto> search(String q) {
+        if (q == null || q.isBlank()) {
+            return List.of();   // нема слів — нема що шукати (і не смикаємо БД)
+        }
+        return repository.search(q.trim()).stream().map(mapper::toCard).toList();
+    }
+
+    @Override
     public List<QuickGameDto> findQuickGames() {
         return repository.findQuickGames().stream().map(mapper::toQuickGame).toList();
     }

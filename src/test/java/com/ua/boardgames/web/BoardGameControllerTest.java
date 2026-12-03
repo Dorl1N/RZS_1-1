@@ -219,6 +219,21 @@ class BoardGameControllerTest {
     }
 
     @Test
+    void search_passesQueryToService() throws Exception {
+        when(boardGameService.search("кооперативна гра")).thenReturn(List.of(
+                new BoardGameCardDto(7L, "Пандемія", "Z-Man Games", new BigDecimal("1590.00"), "/covers/pandemic.jpg")));
+
+        mockMvc.perform(get("/api/games/search").param("q", "кооперативна гра"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Пандемія"));
+    }
+
+    @Test
+    void search_withoutQ_returns400() throws Exception {
+        mockMvc.perform(get("/api/games/search")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void quickAndCount_returnServiceResults() throws Exception {
         when(boardGameService.findQuickGames()).thenReturn(List.of(
                 new QuickGameDto(4L, "Кодові імена", "Вечірня", 15, new BigDecimal("690.00"))));

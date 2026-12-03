@@ -29,6 +29,7 @@ import java.util.List;
  *
  *   GET    /api/games?genre=…  → перелік карток (фільтр за жанром — необов'язковий)
  *   GET    /api/games/page     → сторінка карток (?page=&size=&sort=, фільтри ?genre=&players=)
+ *   GET    /api/games/search   → повнотекстовий пошук ?q=слова (tsvector + ts_rank)
  *   GET    /api/games/quick    → ігри до 30 хв (SQL-view quick_games)
  *   GET    /api/games/count    → кількість ігор жанру (збережена функція), ?genre=…
  *   GET    /api/games/{id}     → одна гра з деталями (404, якщо немає)
@@ -65,6 +66,17 @@ public class BoardGameController {
                                           @RequestParam(required = false) Integer players,
                                           @PageableDefault(size = 10, sort = "id") Pageable pageable) {
         return boardGameService.findPage(genre, players, pageable);
+    }
+
+    /**
+     * Повнотекстовий пошук: ?q=слова. Шукає цілі слова в назві, жанрі й описі; якщо слів
+     * кілька, гра має містити всі. Найрелевантніші першими (ts_rank).
+     * Сталий шлях /search оголошено перед /{id}; Spring і так віддає перевагу сталому
+     * сегменту, але так читачеві коду одразу видно, що "search" не сприймається як id.
+     */
+    @GetMapping("/search")
+    public List<BoardGameCardDto> search(@RequestParam String q) {
+        return boardGameService.search(q);
     }
 
     /** Ігри до 30 хвилин — читання SQL-view quick_games. */

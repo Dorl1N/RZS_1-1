@@ -1,7 +1,10 @@
-# Приклади запитів (заняття 2.3)
+# Приклади запитів (практичне 2.5)
 
 Нижче — справжні відповіді застосунку на **чистій** БД. На ній Liquibase створює таблицю
-`board_games` і вставляє 25 стартових ігор.
+`board_games`, вставляє 25 стартових ігор і додає повнотекстовий пошук (міграція 004).
+
+Нове на 2.5 — **розділ 4, повнотекстовий пошук**. Пагінація (розділ 1), сортування (2) і
+фільтри (3) лишилися з 2.3.
 
 ```bash
 docker compose up -d          # PostgreSQL 16 на localhost:5433
@@ -188,7 +191,112 @@ curl -G "http://localhost:8080/api/games/page" --data-urlencode "genre=Для д
 curl -G "http://localhost:8080/api/games" --data-urlencode "genre=Для двох"
 ```
 
-## 4. SQL-view `quick_games` (ігри до 30 хвилин)
+## 4. Повнотекстовий пошук `/api/games/search?q=`
+
+Міграція `004-fts-search-vector.yaml` додає до `board_games`:
+- стовпець `search_vector tsvector`. Слова з назви мають вагу **A**, з жанру — **B**, з опису — **C**;
+- **GIN-індекс** `idx_board_games_search_vector`;
+- **тригер** `BEFORE INSERT OR UPDATE OF title, genre, description`, що перераховує вектор.
+
+Запит — нативний SQL: `search_vector @@ plainto_tsquery('simple', :q)`, сортування за
+`ts_rank(...) DESC, id`.
+
+### Пошук за одним словом, найрелевантніші першими
+
+```bash
+curl -G "http://localhost:8080/api/games/search" --data-urlencode "q=кооперативна"
+```
+
+```json
+[
+  {"id":25,"title":"Екіпаж","publisher":"KOSMOS","price":490.00,"coverUrl":"/covers/the-crew.jpg"},
+  {"id":7,"title":"Пандемія","publisher":"Z-Man Games","price":1590.00,"coverUrl":"/covers/pandemic.jpg"},
+  {"id":18,"title":"Ханабі","publisher":"Cocktail Games","price":390.00,"coverUrl":"/covers/hanabi.jpg"},
+  {"id":19,"title":"Містеріум","publisher":"Libellud","price":1690.00,"coverUrl":"/covers/mysterium.jpg"},
+  {"id":24,"title":"Тільки одне","publisher":"Repos Production","price":790.00,"coverUrl":"/covers/just-one.jpg"}
+]
+```
+
+Чому саме такий порядок, видно з `ts_rank`:
+
+```
+ id |    title    |    genre     |  rank
+----+-------------+--------------+--------
+ 25 | Екіпаж      | Кооперативна | 0.2736   ← слово і в жанрі (B), і в описі (C)
+  7 | Пандемія    | Кооперативна | 0.2432   ← лише в жанрі (B)
+ 18 | Ханабі      | Кооперативна | 0.2432
+ 19 | Містеріум   | Кооперативна | 0.2432
+ 24 | Тільки одне | Вечірня      | 0.1216   ← лише в описі (C): «Кооперативна гра на слова»
+```
+
+### Кілька слів звужують результат (між словами «І»)
+
+```bash
+curl -G "http://localhost:8080/api/games/search" --data-urlencode "q=кооперативна гра"
+```
+
+```json
+[
+  {"id":25,"title":"Екіпаж","publisher":"KOSMOS","price":490.00,"coverUrl":"/covers/the-crew.jpg"},
+  {"id":24,"title":"Тільки одне","publisher":"Repos Production","price":790.00,"coverUrl":"/covers/just-one.jpg"}
+]
+```
+
+`plainto_tsquery('simple', 'Кооперативна гра!')` перетворює текст на `'кооперативна' & 'гра'`:
+регістр зведено до нижнього, знак оклику відкинуто, між словами стоїть `&`.
+
+Ще приклад: `q=гра на слова` дає 2 ігри, Кодові імена і Тільки одне.
+
+### Шукає слова, а не підрядки
+
+| Запит | Результат | Чому |
+|---|---|---|
+| `q=Каркасон` | Каркасон | ціле слово з назви |
+| `q=Карк` | `[]` | це підрядок, а не слово (на відміну від `LIKE '%Карк%'`) |
+| `q=тайли` | Каркасон | в описі є саме «тайли» |
+| `q=тайлів` | Кінгдоміно, Каскадія | інша форма того самого слова — інші ігри |
+| `q=стратегія` | 7 ігор жанру «Стратегія» | слово з жанру |
+| `q=стратегії` | `[]` | конфігурація `'simple'` не має стемінгу: словоформи не зводяться до основи |
+| `q=` з самих пробілів | `[]` | сервіс не звертається до БД |
+| без `q` | `400 Bad Request` | параметр обов'язковий |
+
+> Стемінг: для англійської є конфігурація `'english'`, яка зводить `games`/`game` до `game`.
+> Вбудованої української конфігурації в PostgreSQL немає, тож `'simple'` — найбезпечніший вибір:
+> пошук точний за словоформою.
+
+### GIN-індекс справді використовується
+
+На 25 рядках планувальник обирає повний перегляд таблиці, бо так дешевше. Щоб показати
+індекс, заборонимо seq scan:
+
+```bash
+docker exec -it boardgames-2-5-postgres psql -U boardgames -d boardgames -c \
+  "SET enable_seqscan = off; EXPLAIN SELECT id FROM board_games WHERE search_vector @@ plainto_tsquery('simple','кооперативна');"
+```
+
+```
+ Bitmap Heap Scan on board_games  (cost=8.54..12.56 rows=1 width=8)
+   Recheck Cond: (search_vector @@ '''кооперативна'''::tsquery)
+   ->  Bitmap Index Scan on idx_board_games_search_vector  (cost=0.00..8.54 rows=1 width=0)
+         Index Cond: (search_vector @@ '''кооперативна'''::tsquery)
+```
+
+Сам вектор гри, з позиціями слів і вагами:
+
+```
+SELECT search_vector FROM board_games WHERE id = 25;
+ 'взятки':6C 'виконайте':7C 'гра':4C 'екіпаж':1A 'екіпажу':10C 'кооперативна':2B,3C 'космічного':9C 'місії':8C 'на':5C
+```
+
+### Фільтр + пагінація (з 2.3) для порівняння
+
+```bash
+curl -G "http://localhost:8080/api/games/page" --data-urlencode "genre=Кооперативна" -d players=5 -d sort=price
+```
+
+Результат: `totalElements: 3` — Ханабі (390.00), Екіпаж (490.00), Містеріум (1690.00).
+
+## 5. SQL-view `quick_games` (ігри до 30 хвилин)
 
 View створює міграція `003`, а застосунок читає його нативним запитом.
 
@@ -214,7 +322,7 @@ curl "http://localhost:8080/api/games/quick"
 ]
 ```
 
-## 5. Збережена функція `count_games_by_genre`
+## 6. Збережена функція `count_games_by_genre`
 
 ```bash
 curl -G "http://localhost:8080/api/games/count" --data-urlencode "genre=Стратегія"
@@ -232,7 +340,7 @@ curl -G "http://localhost:8080/api/games/count" --data-urlencode "genre=кооп
 {"genre":"кооперативна","count":4}
 ```
 
-## 6. CRUD тепер працює з PostgreSQL
+## 7. CRUD тепер працює з PostgreSQL
 
 ### Створити: 201, id = 26
 
@@ -295,10 +403,10 @@ curl -i http://localhost:8080/api/games/26             # 404
 curl -i -X DELETE http://localhost:8080/api/games/26   # 404
 ```
 
-## 7. Дані в БД через `psql`
+## 8. Дані в БД через `psql`
 
 ```bash
-docker exec -it boardgames-postgres psql -U boardgames -d boardgames
+docker exec -it boardgames-2-5-postgres psql -U boardgames -d boardgames
 ```
 
 ```
@@ -323,6 +431,7 @@ boardgames=# SELECT id, author, filename FROM databasechangelog ORDER BY orderex
  002-seed-board-games                     | boardgames | db/changelog/changes/002-seed-board-games.yaml
  003-create-quick-games-view              | boardgames | db/changelog/changes/003-quick-games-view-and-count-function.yaml
  003-create-count-games-by-genre-function | boardgames | db/changelog/changes/003-quick-games-view-and-count-function.yaml
+ 004-fts-search-vector                    | boardgames | db/changelog/changes/004-fts-search-vector.yaml
 
 boardgames=# SELECT count(*) FROM board_games;
  count
@@ -342,22 +451,22 @@ boardgames=# SELECT count_games_by_genre('Вечірня');
                     6
 ```
 
-## 8. Дані переживають перезапуск
+## 9. Дані переживають перезапуск
 
 1. Створіть гру через `POST` (у прикладі вона отримала `id = 27`).
 2. Зупиніть застосунок (Ctrl+C) і запустіть знову.
 3. `curl http://localhost:8080/api/games/27` повертає ту саму гру:
    `{"id":27,"title":"Азул: Вітражі Синтри",...}`.
 
-У лозі другого запуску Liquibase нічого не застосовує повторно: усі 4 changeSet'и вже записані в
+У лозі другого запуску Liquibase нічого не застосовує повторно: усі 5 changeSet'ів уже записані в
 `DATABASECHANGELOG`.
 
 ```
 Run:                          0
-Previously run:               4
+Previously run:               5
 ```
 
-## 9. Той самий застосунок без БД (профіль `inmemory`)
+## 10. Той самий застосунок без БД (профіль `inmemory`)
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=inmemory

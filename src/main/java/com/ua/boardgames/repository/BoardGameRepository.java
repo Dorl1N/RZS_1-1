@@ -32,6 +32,14 @@ public interface BoardGameRepository {
      */
     Page<BoardGame> findPage(String genre, Integer players, Pageable pageable);
 
+    /**
+     * Повнотекстовий пошук за словами в назві, жанрі й описі.
+     * Гра має містити ВСІ слова запиту (цілими словами, без урахування регістру).
+     * Результат відсортовано за релевантністю: збіг у назві важить більше, ніж у жанрі,
+     * а збіг у жанрі — більше, ніж в описі.
+     */
+    List<BoardGame> search(String query);
+
     /** Рядки SQL-view quick_games — ігри, партія в які триває до 30 хвилин. */
     List<QuickGameRow> findQuickGames();
 

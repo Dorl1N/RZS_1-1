@@ -9,12 +9,17 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 /**
  * Реалізація сховища в пам'яті (ConcurrentHashMap + лічильник id).
@@ -81,6 +86,50 @@ public class InMemoryBoardGameRepository implements BoardGameRepository {
             result = result == null ? byProperty : result.thenComparing(byProperty);
         }
         return result == null ? BY_ID : result.thenComparing(BY_ID);
+    }
+
+    @Override
+    public List<BoardGame> search(String query) {
+        // у пам'яті tsvector немає — відтворюємо ту саму поведінку: цілі слова, усі слова
+        // запиту обов'язкові, вага поля як у ts_rank за замовчуванням (A=1.0, B=0.4, C=0.2)
+        Set<String> words = words(query);
+        if (words.isEmpty()) {
+            return List.of();
+        }
+        Map<BoardGame, Double> scores = new HashMap<>();
+        for (BoardGame g : storage.values()) {
+            Set<String> title = words(g.getTitle());
+            Set<String> genre = words(g.getGenre());
+            Set<String> description = words(g.getDescription());
+            double score = 0;
+            boolean allFound = true;
+            for (String w : words) {
+                double weight = title.contains(w) ? 1.0 : genre.contains(w) ? 0.4 : description.contains(w) ? 0.2 : 0;
+                if (weight == 0) {
+                    allFound = false;
+                    break;
+                }
+                score += weight;
+            }
+            if (allFound) {
+                scores.put(g, score);
+            }
+        }
+        return scores.entrySet().stream()
+                .sorted(Map.Entry.<BoardGame, Double>comparingByValue().reversed()
+                        .thenComparing(e -> e.getKey().getId()))
+                .map(Map.Entry::getKey)
+                .toList();
+    }
+
+    /** Текст → множина слів у нижньому регістрі (як конфігурація 'simple' у PostgreSQL). */
+    private static Set<String> words(String text) {
+        if (text == null) {
+            return Set.of();
+        }
+        return Arrays.stream(text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))
+                .filter(w -> !w.isEmpty())
+                .collect(Collectors.toSet());
     }
 
     @Override

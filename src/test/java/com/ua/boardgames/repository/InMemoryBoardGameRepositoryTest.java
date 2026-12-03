@@ -53,6 +53,20 @@ class InMemoryBoardGameRepositoryTest {
     }
 
     @Test
+    void search_matchesWholeWords_allWordsRequired_titleRanksFirst() {
+        repository.save(new BoardGame(null, "Колонізатори", "KOSMOS", "Стратегія", new BigDecimal("1690.00"),
+                3, 4, 90, 10, null, "Схоже на Каркасон, але з ресурсами."));
+        repository.save(new BoardGame(null, "Каркасон", "Hans im Glück", "Сімейна", new BigDecimal("1150.00"),
+                2, 5, 35, 7, null, "Класична гра з тайлами."));
+
+        assertThat(repository.search("каркасон")).extracting(BoardGame::getTitle)
+                .containsExactly("Каркасон", "Колонізатори");
+        assertThat(repository.search("Карк")).isEmpty();
+        assertThat(repository.search("каркасон ресурсами")).extracting(BoardGame::getTitle)
+                .containsExactly("Колонізатори");
+    }
+
+    @Test
     void quickGamesAndCountMatchViewAndFunction() {
         givenGame("Довга", "Стратегія", "2490.00", 1, 5, 120);
         givenGame("Швидка", "Вечірня", "690.00", 2, 8, 15);

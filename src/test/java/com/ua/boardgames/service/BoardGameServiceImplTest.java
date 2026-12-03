@@ -201,6 +201,22 @@ class BoardGameServiceImplTest {
     }
 
     @Test
+    void search_trimsQueryAndMapsResults() {
+        when(repository.search("Каркасон")).thenReturn(List.of(sampleGame()));
+
+        assertThat(service.search("  Каркасон ")).extracting(BoardGameCardDto::title)
+                .containsExactly("Каркасон");
+    }
+
+    @Test
+    void search_blankQuery_returnsEmptyWithoutTouchingRepository() {
+        assertThat(service.search("   ")).isEmpty();
+        assertThat(service.search(null)).isEmpty();
+
+        verify(repository, never()).search(any());
+    }
+
+    @Test
     void countByGenre_returnsFunctionResult() {
         when(repository.countByGenreFunction("Вечірня")).thenReturn(6L);
 
