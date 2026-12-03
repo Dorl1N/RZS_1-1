@@ -4,6 +4,7 @@ import com.ua.boardgames.service.BoardGameService;
 import com.ua.boardgames.web.dto.BoardGameCardDto;
 import com.ua.boardgames.web.dto.BoardGameDetailDto;
 import com.ua.boardgames.web.dto.BoardGameRequest;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -24,8 +25,8 @@ import java.util.List;
  *
  *   GET    /api/games?genre=…  → перелік карток (фільтр за жанром — необов'язковий)
  *   GET    /api/games/{id}     → одна гра з деталями (404, якщо немає)
- *   POST   /api/games          → створити гру (201)
- *   PUT    /api/games/{id}     → оновити гру (200 / 404)
+ *   POST   /api/games          → створити гру (201; 400, якщо тіло не пройшло валідацію)
+ *   PUT    /api/games/{id}     → оновити гру (200 / 404; 400 — невалідне тіло)
  *   DELETE /api/games/{id}     → видалити гру (204 / 404)
  */
 @RestController
@@ -50,12 +51,12 @@ public class BoardGameController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public BoardGameDetailDto create(@RequestBody BoardGameRequest request) {
+    public BoardGameDetailDto create(@Valid @RequestBody BoardGameRequest request) {
         return boardGameService.create(request);
     }
 
     @PutMapping("/{id}")
-    public BoardGameDetailDto update(@PathVariable Long id, @RequestBody BoardGameRequest request) {
+    public BoardGameDetailDto update(@PathVariable Long id, @Valid @RequestBody BoardGameRequest request) {
         return boardGameService.update(id, request);
     }
 

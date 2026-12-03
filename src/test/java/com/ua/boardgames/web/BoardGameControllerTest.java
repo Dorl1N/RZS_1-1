@@ -18,6 +18,7 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -152,5 +153,55 @@ class BoardGameControllerTest {
 
         mockMvc.perform(delete("/api/games/999"))
                 .andExpect(status().isNotFound());
+    }
+
+    // --- 1.3: валідація вхідного DTO (@Valid) ---
+
+    private static final String INVALID_JSON = """
+            {"title":"  ","publisher":"Plan B Games","genre":"Сімейна","price":-10,
+             "minPlayers":2,"maxPlayers":4}
+            """;
+
+    @Test
+    void create_returns400WhenBodyInvalid_andDoesNotCallService() throws Exception {
+        mockMvc.perform(post("/api/games")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(INVALID_JSON))
+                .andExpect(status().isBadRequest());
+
+        verify(boardGameService, never()).create(any());
+    }
+
+    @Test
+    void create_returns400WhenRequiredFieldsMissing() throws Exception {
+        mockMvc.perform(post("/api/games")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Азул\"}"))
+                .andExpect(status().isBadRequest());
+
+        verify(boardGameService, never()).create(any());
+    }
+
+    @Test
+    void create_returns400WhenMaxPlayersLessThanMin() throws Exception {
+        mockMvc.perform(post("/api/games")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title":"Азул","publisher":"Plan B Games","genre":"Сімейна",
+                                 "price":1450.00,"minPlayers":4,"maxPlayers":2}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        verify(boardGameService, never()).create(any());
+    }
+
+    @Test
+    void update_returns400WhenBodyInvalid_andDoesNotCallService() throws Exception {
+        mockMvc.perform(put("/api/games/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(INVALID_JSON))
+                .andExpect(status().isBadRequest());
+
+        verify(boardGameService, never()).update(any(), any());
     }
 }

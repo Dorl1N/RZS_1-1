@@ -4,3 +4,7 @@ spring:
 
 server:
   port: 8080
+  error:
+    # Показувати в тілі стандартної помилки 400, які саме поля не пройшли валідацію
+    # (масив "errors"). Без цього клієнт бачить лише "Bad Request" без пояснень.
+    include-binding-errors: always

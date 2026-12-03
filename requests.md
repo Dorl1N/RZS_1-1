@@ -1,8 +1,9 @@
-# Приклади запитів — Заняття 1.2 (повний CRUD)
+# Приклади запитів — Заняття 1.3 (CRUD власної сутності + валідація)
 
 Бек має бути запущений: `./mvnw spring-boot:run` (порт 8080).
 
 Усі операції: перелік, фільтр за жанром, одна гра, створення, оновлення, видалення.
+Наприкінці (розділ 9) — запити, що порушують валідацію вхідного DTO.
 
 > Дані зберігаються в пам'яті: після перезапуску застосунку повертаються 5 стартових
 > ігор із `BoardGameSeeder`. Відповіді нижче отримано, коли запити виконували по черзі
@@ -70,6 +71,17 @@ curl http://localhost:8080/api/games/1
   "coverUrl": "/covers/carcassonne.jpg",
   "description": "Гравці по черзі викладають тайли й будують середньовічні міста, дороги та монастирі."
 }
+```
+
+Неіснуючий id:
+
+```bash
+curl -i http://localhost:8080/api/games/999
+```
+
+Очікувано: `HTTP/1.1 404`, тіло:
+```json
+{ "timestamp": "...", "status": 404, "error": "Not Found", "path": "/api/games/999" }
 ```
 
 ## 4. Створити гру (POST → 201 Created)
@@ -149,13 +161,17 @@ curl -i -X PUT http://localhost:8080/api/games/1 \
 ```bash
 curl -i -X PUT http://localhost:8080/api/games/999 \
   -H "Content-Type: application/json" \
-  -d '{ "title": "X", "publisher": "Y", "genre": "Z", "price": 1 }'
+  -d '{ "title": "Азул", "publisher": "Plan B Games", "genre": "Сімейна", "price": 1450.00,
+        "minPlayers": 2, "maxPlayers": 4 }'
 ```
 
 Очікувано: `HTTP/1.1 404`, тіло:
 ```json
 { "timestamp": "...", "status": 404, "error": "Not Found", "path": "/api/games/999" }
 ```
+
+> Тіло має бути валідним (див. розділ 9). Інакше відповідь буде `400`, а не `404`: валідація
+> спрацьовує ще до виклику сервісу, тож до пошуку гри за id справа не доходить.
 
 ## 7. Видалити гру (DELETE → 204 No Content)
 
@@ -191,3 +207,88 @@ curl http://localhost:8080/api/games
   { "id": 6, "title": "Азул", "publisher": "Plan B Games", "price": 1450.00, "coverUrl": "/covers/azul.jpg" }
 ]
 ```
+
+---
+
+## 9. Валідація вхідного DTO → 400 Bad Request
+
+Правила записано анотаціями в `BoardGameRequest`:
+
+| Поле | Правило |
+|---|---|
+| `title`, `publisher`, `genre` | `@NotBlank` — не порожні й не з самих пробілів |
+| `price` | `@NotNull` + `@Positive` |
+| `minPlayers`, `maxPlayers` | `@NotNull` + `@Positive` |
+| `playTimeMinutes` | `@Positive` (необов'язкове) |
+| `minAge` | `@PositiveOrZero` (необов'язкове) |
+| `maxPlayers` ≥ `minPlayers` | `@AssertTrue` на методі `isPlayersRangeValid()` |
+
+Перевірку вмикає `@Valid` перед `@RequestBody` у контролері. Якщо правило порушено, Spring
+відповідає `400` і **сервіс не викликається**: гра не створюється й не змінюється.
+Завдяки `server.error.include-binding-errors: always` у тілі відповіді є масив `errors` із
+переліком порушених полів. Порядок елементів у ньому не фіксований.
+
+### Порожня назва й від'ємна ціна
+
+```bash
+curl -i -X POST http://localhost:8080/api/games \
+  -H "Content-Type: application/json" \
+  -d '{ "title": "", "publisher": "Plan B Games", "genre": "Сімейна", "price": -10,
+        "minPlayers": 2, "maxPlayers": 4 }'
+```
+
+Відповідь: `HTTP/1.1 400`. Тіло скорочено: у кожному елементі `errors` є ще службові поля
+`codes`, `arguments`, `objectName`, `bindingFailure`, `code`.
+```json
+{
+  "status": 400,
+  "error": "Bad Request",
+  "errors": [
+    { "field": "price", "rejectedValue": -10, "defaultMessage": "ціна має бути більшою за 0" },
+    { "field": "title", "rejectedValue": "",  "defaultMessage": "назва обов'язкова" }
+  ],
+  "path": "/api/games"
+}
+```
+
+### Не задано обов'язкові поля
+
+```bash
+curl -i -X POST http://localhost:8080/api/games \
+  -H "Content-Type: application/json" \
+  -d '{ "title": "Азул" }'
+```
+
+`HTTP/1.1 400`, у `errors` 5 полів:
+```
+minPlayers  → мінімальна кількість гравців обов'язкова
+maxPlayers  → максимальна кількість гравців обов'язкова
+publisher   → видавець обов'язковий
+price       → ціна обов'язкова
+genre       → жанр обов'язковий
+```
+
+### Максимум гравців менший за мінімум (правило між полями)
+
+```bash
+curl -i -X POST http://localhost:8080/api/games \
+  -H "Content-Type: application/json" \
+  -d '{ "title": "Азул", "publisher": "Plan B Games", "genre": "Сімейна", "price": 1450.00,
+        "minPlayers": 4, "maxPlayers": 2 }'
+```
+
+`HTTP/1.1 400`:
+```
+playersRangeValid → maxPlayers має бути не меншим за minPlayers
+```
+
+### Невалідне оновлення
+
+```bash
+curl -i -X PUT http://localhost:8080/api/games/1 \
+  -H "Content-Type: application/json" \
+  -d '{ "title": "Каркасон", "publisher": "Hans im Glück", "genre": "Сімейна", "price": 0,
+        "minPlayers": 2, "maxPlayers": 5 }'
+```
+
+`HTTP/1.1 400` (`price` → «ціна має бути більшою за 0»). Гра з id=1 лишається без змін.
