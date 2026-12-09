@@ -167,6 +167,11 @@ public class InMemoryBoardGameRepository implements BoardGameRepository {
     }
 
     @Override
+    public boolean existsById(Long id) {
+        return storage.containsKey(id);
+    }
+
+    @Override
     public BoardGame save(BoardGame game) {
         if (game.getId() == null) {
             game.setId(sequence.incrementAndGet());

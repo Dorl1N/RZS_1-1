@@ -1,16 +1,20 @@
 # Boardgames — магазин настільних ігор
 
-Навчальний проєкт до практичного заняття 2.5 «Складні запити, пагінація і пошук власної
-моделі»: backend інтернет-магазину настільних ігор на **Spring Boot 3.4.x, Java 21, Maven**,
-**PostgreSQL** (Spring Data JPA) і **Liquibase**.
+Навчальний проєкт до практичного заняття 2.6 «MongoDB на практиці: документна колекція у
+власному проєкті»: backend інтернет-магазину настільних ігор на **Spring Boot 3.4.x, Java 21,
+Maven**, **PostgreSQL** (Spring Data JPA, **Liquibase**) і **MongoDB** (Spring Data MongoDB).
 
 Що є в проєкті:
 - з 2.3: пагінація й сортування, фільтри за жанром і кількістю гравців, VIEW і збережена функція;
-- нове на 2.5:
-  - **повнотекстовий пошук** (`tsvector` + GIN-індекс + тригер, `@@`, `ts_rank`);
-  - **тести репозиторію на `@DataJpaTest`** проти справжнього PostgreSQL у Testcontainers;
-  - **видавець як окрема сутність** (`@ManyToOne(fetch = LAZY)`): у логах SQL показано
-    проблему **N+1** і як `@EntityGraph` її прибирає.
+- з 2.5: повнотекстовий пошук (`tsvector`, GIN, `ts_rank`), тести на `@DataJpaTest`, видавець
+  окремою сутністю і виправлена проблема N+1;
+- нове на 2.6:
+  - **відгуки до ігор у MongoDB** (`@Document`, `MongoRepository`, похідні методи), а самі ігри
+    лишаються в PostgreSQL (**polyglot persistence**);
+  - узгодженість двох сховищ у коді: відгук до неіснуючої гри дає `404`, а відгуки видаленої
+    гри прибираються з Mongo;
+  - **вкладені документи** (відповіді на відгук) і запит за вкладеним полем;
+  - тести Mongo-шару проти справжнього MongoDB у **Testcontainers**.
 
 ## Запуск
 
@@ -18,18 +22,19 @@
 
 ```bash
 docker compose up -d       # PostgreSQL 16 на localhost:5433 (БД/користувач/пароль: boardgames)
+                           # + MongoDB 7 на localhost:27017 (база boardgames)
 ./mvnw spring-boot:run     # застосунок на http://localhost:8080
 ```
 
-Контейнер називається `boardgames-2-5-postgres` і має власний том, окремо від БД проєкту 2.3.
-Порт у них спільний (5433), тож одночасно може працювати лише одна з цих БД. Перед запуском цієї
-зупиніть ту: `docker compose down` у теці `RZS_2-3`.
+Контейнери називаються `boardgames-2-6-postgres` і `boardgames-2-6-mongo`, у кожного свій том.
+Postgres займає порт 5433, як і БД проєктів 2.3 і 2.5, тож одночасно може працювати лише одна з
+них. Перед запуском цієї зупиніть ту: `docker compose down` у її теці.
 
 На чистій БД Liquibase сам створить таблицю `board_games`, view `quick_games`, функцію
 `count_games_by_genre`, стовпець `search_vector` з GIN-індексом і тригером, таблицю `publishers`,
 а також вставить 25 стартових ігор. Щоб почати з нуля, виконайте `docker compose down -v`.
 
-Без БД, на сховищі в пам'яті:
+Без БД, на сховищі в пам'яті (відгуків тут немає, бо вони живуть лише в MongoDB):
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=inmemory
@@ -47,7 +52,13 @@ docker compose up -d       # PostgreSQL 16 на localhost:5433 (БД/корис�
 | GET    | `/api/games/{id}`       | одна гра з деталями; `404`, якщо немає |
 | POST   | `/api/games`            | створити гру → `201 Created` |
 | PUT    | `/api/games/{id}`       | оновити гру → `200 OK`; `404`, якщо немає |
-| DELETE | `/api/games/{id}`       | видалити гру → `204 No Content`; `404`, якщо немає |
+| DELETE | `/api/games/{id}`       | видалити гру → `204 No Content`; `404`, якщо немає. Відгуки гри теж видаляються |
+| GET    | `/api/games/{id}/reviews` | відгуки гри, найновіші першими; `404`, якщо гри немає |
+| POST   | `/api/games/{id}/reviews` | додати відгук → `201`; `404`, якщо гри немає; `400`, якщо порожні автор чи текст або оцінка поза 1–5 |
+| GET    | `/api/reviews/{reviewId}` | один відгук; `404`, якщо немає |
+| DELETE | `/api/reviews/{reviewId}` | видалити відгук → `204`; `404`, якщо немає |
+| POST   | `/api/reviews/{reviewId}/replies` | відповісти на відгук (вкладений документ) → `201` з оновленим відгуком |
+| GET    | `/api/reviews?replyAuthor=` | відгуки, під якими є відповідь цього автора |
 
 Поля для сортування: `id`, `title`, `publisher` (за назвою видавця), `genre`, `price`, `minPlayers`,
 `maxPlayers`, `playTimeMinutes`, `minAge`.
@@ -127,24 +138,102 @@ ORDER BY ts_rank(search_vector, plainto_tsquery('simple', :q)) DESC, id
 а не за `publisher_id`. У `findPage` стоїть явний `LEFT JOIN g.publisher p`. Без нього Hibernate
 зробив би для `ORDER BY g.publisher.name` неявний INNER JOIN, і ігри без видавця зникли б зі сторінки.
 
+## Відгуки в MongoDB (2.6)
+
+Відгук гравця про гру — документ колекції `reviews`:
+
+```js
+{
+  "_id": ObjectId("6b18fb8b72bc4c2c206bdae7"),
+  "gameId": 1,
+  "author": "Олена",
+  "rating": 5,
+  "text": "Грали втрьох, ідеально на вечір",
+  "playersCount": 3,
+  "tags": ["з дітьми", "швидка"],
+  "createdAt": ISODate("2026-12-09T06:56:11.554Z"),
+  "replies": [ { "author": "Петро", "text": "Згоден, утрьох найкраще", "createdAt": ISODate("…") } ]
+}
+```
+
+### Чому відгуки в Mongo, а каталог у Postgres
+
+**Каталог ігор лишається в PostgreSQL.** Структура там стала й однакова для всіх ігор. Ігри
+пов'язані з видавцями зовнішнім ключем, а пошук, фільтри, сортування, VIEW і функція — це
+реляційні запити. Ціни й залишки потребують транзакцій і обмежень цілісності.
+
+**Відгуки краще лягають у документ:**
+- **Гнучкі поля.** `playersCount` і `tags` необов'язкові, а набір міток у кожного відгуку свій.
+  Нове поле (скажімо, «тривалість партії» чи фото) можна просто почати писати, без міграції
+  Liquibase і без `ALTER TABLE` на великій таблиці. Старі документи без поля читаються як є.
+- **Вкладена структура.** Відповіді лежать масивом усередині відгуку. Увесь відгук з
+  обговоренням читається одним запитом за `_id`, без другої таблиці й без `JOIN`.
+- **Відгук читається і пишеться цілком.** Ніхто не рахує суми й не будує складних звітів через
+  кілька відгуків, а транзакція між відгуком і грою не потрібна.
+- **Обсяг.** Відгуків значно більше, ніж ігор, і вони лише додаються. Їх можна масштабувати
+  окремо від каталогу.
+
+### Узгодженість двох сховищ
+
+Між PostgreSQL і MongoDB немає зовнішнього ключа: `gameId` у відгуку — звичайне поле, і жодна
+з двох БД не знає про іншу. Тож цілісність тримає застосунок:
+- **Додавання.** `ReviewServiceImpl.add` спершу питає PostgreSQL (`existsById`). Якщо гри немає,
+  виходить `404`, і в Mongo нічого не пишеться. Перелік відгуків для неіснуючої гри теж дає `404`.
+- **Видалення гри.** `BoardGameServiceImpl.delete` публікує подію `BoardGameDeletedEvent`.
+  `ReviewCleanupListener` (`@TransactionalEventListener(AFTER_COMMIT)`) видаляє відгуки гри з
+  Mongo лише після того, як видалення в PostgreSQL закомічено. Якщо транзакція відкотиться,
+  відгуки лишаться.
+- **Межі.** Атомарної транзакції через дві БД тут немає. Якщо застосунок впаде між комітом у
+  Postgres і чисткою в Mongo, відгуки-сироти лишаться. Так само між перевіркою `existsById` і
+  збереженням відгуку гру може видалити інший запит. Для навчального проєкту це прийнятно;
+  у продакшні таке закривають періодичною чисткою сиріт або outbox-патерном.
+
+### Як це зроблено
+
+- `domain/Review` — **`@Document("reviews")`**. Поле з **`@Id`** мапиться на `_id`; тип `String`,
+  бо `_id` — це ObjectId, який Spring Data показує рядком. **`@Indexed`** на `gameId` разом із
+  `spring.data.mongodb.auto-index-creation: true` створює індекс: вибірка відгуків гри йде через
+  `IXSCAN`, а не перебором колекції.
+- `domain/Reply` — record, **вкладений документ** у масиві `replies`.
+- `repository/mongo/ReviewRepository extends MongoRepository<Review, String>` дає готовий CRUD.
+  **Похідні методи:**
+  - `findByGameIdOrderByCreatedAtDescIdDesc(gameId)` — відгуки гри, найновіші першими. Друге
+    сортування за `_id` розводить відгуки з однаковим часом;
+  - `findByRepliesAuthor(author)` — запит **за вкладеним полем**: `{"replies.author": …}`;
+  - `deleteByGameId(gameId)` — чистка відгуків видаленої гри.
+- `ReviewRepositoryCustom.pushReply` (реалізація через `MongoTemplate`) додає відповідь
+  операцією `$push`. Вона атомарна на рівні документа, тож дві одночасні відповіді не затирають
+  одна одну, як могло б статися з «прочитати → додати в список → `save`».
+- Назовні віддаємо `ReviewDto`, а не документ; вхідні `ReviewRequest` і `ReplyRequest`
+  перевіряються `@Valid` (`@NotBlank`, `@Min`/`@Max`). `400` формує стандартна сторінка помилки
+  Spring Boot; `server.error.include-binding-errors: always` додає в тіло список порушень.
+- Час створення береться з бін-а `Clock` і обрізається до мілісекунд: саме таку точність має
+  дата в MongoDB.
+
 ## Структура
 
 ```
 com.ua.boardgames
 ├── domain        BoardGame — @Entity, таблиця board_games
 │                 Publisher — @Entity, таблиця publishers (@ManyToOne з боку гри)
+│                 Review — @Document, колекція reviews у MongoDB; Reply — вкладений документ
 ├── repository    BoardGameRepository — контракт сховища (порт)
 │   │             InMemoryBoardGameRepository — у пам'яті, лише профіль inmemory
 │   └── jpa       BoardGameJpaRepository (Spring Data: derived query, @Query JPQL, native)
 │                 PublisherJpaRepository — findByName для «знайти або створити»
-│                 JpaBoardGameRepositoryAdapter — @Primary реалізація контракту поверх JPA
+│   │             JpaBoardGameRepositoryAdapter — @Primary реалізація контракту поверх JPA
+│   └── mongo     ReviewRepository (MongoRepository + похідні методи)
+│                 ReviewRepositoryCustom(Impl) — атомарний $push відповіді через MongoTemplate
 ├── service       BoardGameService + BoardGameServiceImpl
-│   └── mapper    BoardGameMapper: BoardGame ↔ DTO, Page → PageDto
-├── web           BoardGameController
+│   │             ReviewService + ReviewServiceImpl — перевіряє гру в Postgres, пише в Mongo
+│   └── mapper    BoardGameMapper: BoardGame ↔ DTO, Page → PageDto; ReviewMapper
+├── web           BoardGameController, ReviewController
 │   └── dto       BoardGameCardDto, BoardGameDetailDto, BoardGameRequest,
-│                 PageDto, QuickGameDto, GenreCountDto
-├── exception     BoardGameNotFoundException → 404
-└── config        BoardGameSeeder — 5 стартових ігор для профілю inmemory
+│                 PageDto, QuickGameDto, GenreCountDto,
+│                 ReviewRequest, ReviewDto, ReplyRequest, ReplyDto
+├── event         BoardGameDeletedEvent + ReviewCleanupListener (чистка відгуків після коміту)
+├── exception     BoardGameNotFoundException, ReviewNotFoundException → 404
+└── config        BoardGameSeeder — 5 стартових ігор для профілю inmemory; ClockConfig
 
 resources/db/changelog
 ├── db.changelog-master.yaml
@@ -176,8 +265,31 @@ resources/db/changelog
 ./mvnw test
 ```
 
-Потрібен запущений Docker: тести самі піднімають PostgreSQL через **Testcontainers**.
-Запущений `docker compose` для них не потрібен.
+Потрібен запущений Docker: тести самі піднімають PostgreSQL і MongoDB через **Testcontainers**.
+Запущений `docker compose` для них не потрібен. 112 тестів.
+
+Автономність перевірено прогоном у випадковому порядку класів і методів:
+
+```bash
+./mvnw test -Djunit.jupiter.testmethod.order.default='org.junit.jupiter.api.MethodOrderer$Random' \
+            -Djunit.jupiter.testclass.order.default='org.junit.jupiter.api.ClassOrderer$Random'
+```
+
+### Тести Mongo-шару (2.6)
+
+- **`ReviewRepositoryMongoTest`** — `@DataMongoTest` (лише Spring Data MongoDB, без вебу й
+  Postgres) + `@Container @ServiceConnection MongoDBContainer("mongo:7")`. `@BeforeEach` чистить
+  колекцію. Перевіряє: `save` дає ObjectId і зберігає всі поля; «сирий» BSON-документ має `_id`;
+  необов'язкові поля можуть бути відсутні; похідний метод повертає лише відгуки гри, найновіші
+  першими (і за однакового часу); відповіді лежать усередині того самого документа; `$push` до
+  неіснуючого відгуку; запит за вкладеним полем; `deleteByGameId`; індекс із `@Indexed`.
+- **`ReviewApiIntegrationTest`** — `@SpringBootTest` + MockMvc, обидві БД справжні (Postgres і Mongo
+  у спільному `AbstractIntegrationTest`). `@BeforeEach` чистить і таблицю ігор, і колекцію.
+  Перевіряє: додати два відгуки → `GET` повертає 2, найновіший перший; `404` на відгук до
+  неіснуючої гри, і в Mongo нічого не з'явилось; `400` на порожній текст і оцінку 6; `GET`/`DELETE`
+  відгуку; відповідь і пошук за її автором; після `DELETE` гри її відгуки зникають із Mongo.
+- **`ReviewServiceImplTest`** — unit: обидва репозиторії замокано, годинник фіксований.
+  Перевіряє, що при відсутній грі Mongo не чіпається.
 
 ### `BoardGameJpaRepositoryDataJpaTest` — тест репозиторію на рівні БД
 
@@ -227,5 +339,5 @@ class BoardGameJpaRepositoryDataJpaTest {
   Після `PUT` пошук бачить нову назву. Дві гри з однаковою назвою видавця посилаються на одного
   видавця. `?sort=publisher` сортує за назвою.
 - `LiquibaseMigrationIntegrationTest`: записи в `DATABASECHANGELOG`; таблиця, view, функція, `RESTART WITH`; колонка `tsvector`, GIN-індекс і тригер; `publisher_id` з FK замість текстової колонки.
-- `InMemoryProfileTest`: профіль `inmemory` стартує без БД.
+- `InMemoryProfileTest`: профіль `inmemory` стартує без БД (і без MongoDB).
 - Unit- і slice-тести: `BoardGameServiceImplTest`, `BoardGameControllerTest` (`@WebMvcTest`), `InMemoryBoardGameRepositoryTest`.

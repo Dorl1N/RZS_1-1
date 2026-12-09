@@ -1,8 +1,17 @@
-# Приклади запитів (практичне 2.5)
+# Приклади запитів (практичні 2.5 і 2.6)
 
 Нижче — справжні відповіді застосунку на **чистій** БД. На ній Liquibase створює таблицю
 `board_games`, вставляє 25 стартових ігор, додає повнотекстовий пошук (міграція 004) і виносить
 видавців в окрему таблицю (міграція 005).
+
+Нове на 2.6:
+- **розділ 12** — відгуки до ігор у MongoDB: додавання, перелік (найновіші першими), `404` на
+  відгук до неіснуючої гри, `400` на порожній текст, відповіді (вкладені документи), запит за
+  вкладеним полем, як документ виглядає в самій MongoDB, чистка відгуків після видалення гри.
+
+> Розділи 1–11 записано ще на 2.5, розділ 12 — на 2.6. Контейнер Postgres тепер називається
+> `boardgames-2-6-postgres`. З 2.6 також увімкнено `server.error.include-message: always`, тож
+> тіло помилки містить текст (`"message":"Гру з id=999 не знайдено"`).
 
 Нове на 2.5:
 - **розділ 4** — повнотекстовий пошук;
@@ -11,7 +20,7 @@
 Пагінація (розділ 1), сортування (2) і фільтри (3) лишилися з 2.3.
 
 ```bash
-docker compose up -d          # PostgreSQL 16 на localhost:5433
+docker compose up -d          # PostgreSQL 16 на localhost:5433 + MongoDB 7 на localhost:27017
 ./mvnw spring-boot:run        # застосунок на localhost:8080
 ```
 
@@ -275,7 +284,7 @@ curl -G "http://localhost:8080/api/games/search" --data-urlencode "q=коопе�
 індекс, заборонимо seq scan:
 
 ```bash
-docker exec -it boardgames-2-5-postgres psql -U boardgames -d boardgames -c \
+docker exec -it boardgames-2-6-postgres psql -U boardgames -d boardgames -c \
   "SET enable_seqscan = off; EXPLAIN SELECT id FROM board_games WHERE search_vector @@ plainto_tsquery('simple','кооперативна');"
 ```
 
@@ -548,7 +557,7 @@ curl -i -X DELETE http://localhost:8080/api/games/26   # 404
 ## 9. Дані в БД через `psql`
 
 ```bash
-docker exec -it boardgames-2-5-postgres psql -U boardgames -d boardgames
+docker exec -it boardgames-2-6-postgres psql -U boardgames -d boardgames
 ```
 
 ```
@@ -653,4 +662,214 @@ curl "http://localhost:8080/api/games/page?size=2&sort=price,desc"
   "totalElements": 5,
   "totalPages": 3
 }
+```
+
+
+## 12. Відгуки до ігор у MongoDB (2.6)
+
+Гра лежить у PostgreSQL, а відгуки до неї в MongoDB, у колекції `reviews`. Записи нижче зроблено
+на 2.6 з чистими БД (Liquibase знову створив 25 ігор; гра 1 — «Каркасон», гра 2 — «Колонізатори»).
+
+### Додати відгук: 201
+
+```bash
+curl -i -X POST http://localhost:8080/api/games/1/reviews -H "Content-Type: application/json" \
+  -d '{"author":"Олена","rating":5,"text":"Грали втрьох, ідеально на вечір","playersCount":3,"tags":["з дітьми","швидка"]}'
+```
+
+```
+HTTP/1.1 201
+```
+```json
+{"id":"6b18fb8b72bc4c2c206bdae7","gameId":1,"author":"Олена","rating":5,"text":"Грали втрьох, ідеально на вечір","playersCount":3,"tags":["з дітьми","швидка"],"createdAt":"2026-12-09T06:56:11.554Z","replies":[]}
+```
+
+Поля `playersCount` і `tags` необов'язкові. Spring Data не пише `null` у документ, тож поля
+`playersCount` у ньому просто не буде (у JSON відповіді воно `null`), а `tags` — порожній масив:
+
+```bash
+curl -X POST http://localhost:8080/api/games/1/reviews -H "Content-Type: application/json" \
+  -d '{"author":"Іван","rating":4,"text":"Добра гра, але правила треба перечитати"}'
+```
+```json
+{"id":"6b18fb8b72bc4c2c206bdae8","gameId":1,"author":"Іван","rating":4,"text":"Добра гра, але правила треба перечитати","playersCount":null,"tags":[],"createdAt":"2026-12-09T06:56:11.640Z","replies":[]}
+```
+
+І ще один відгук, до іншої гри:
+
+```bash
+curl -X POST http://localhost:8080/api/games/2/reviews -H "Content-Type: application/json" \
+  -d '{"author":"Марія","rating":5,"text":"Найкраща кооперативна гра","tags":["кооперативна"]}'
+```
+
+### Перелік відгуків гри: найновіші першими
+
+Похідний метод `findByGameIdOrderByCreatedAtDescIdDesc(1)`. Відгуку до гри 2 тут немає.
+
+```bash
+curl http://localhost:8080/api/games/1/reviews
+```
+```json
+[{"id":"6b18fb8b72bc4c2c206bdae8","gameId":1,"author":"Іван","rating":4,"text":"Добра гра, але правила треба перечитати","playersCount":null,"tags":[],"createdAt":"2026-12-09T06:56:11.640Z","replies":[]},{"id":"6b18fb8b72bc4c2c206bdae7","gameId":1,"author":"Олена","rating":5,"text":"Грали втрьох, ідеально на вечір","playersCount":3,"tags":["з дітьми","швидка"],"createdAt":"2026-12-09T06:56:11.554Z","replies":[]}]
+```
+
+### Відгук до неіснуючої гри: 404, у Mongo нічого не пишеться
+
+Між PostgreSQL і MongoDB немає зовнішнього ключа, тож сервіс спершу перевіряє гру в PostgreSQL.
+
+```bash
+curl -i -X POST http://localhost:8080/api/games/999/reviews -H "Content-Type: application/json" \
+  -d '{"author":"Олена","rating":5,"text":"Гарна"}'
+```
+```
+HTTP/1.1 404
+```
+```json
+{"timestamp":"2026-12-09T06:56:18.794+00:00","status":404,"error":"Not Found","message":"Гру з id=999 не знайдено","path":"/api/games/999/reviews"}
+```
+
+Перелік для неіснуючої гри теж `404`:
+
+```bash
+curl -i http://localhost:8080/api/games/999/reviews     # HTTP/1.1 404, "Гру з id=999 не знайдено"
+```
+
+### Порожній текст: 400
+
+```bash
+curl -i -X POST http://localhost:8080/api/games/1/reviews -H "Content-Type: application/json" \
+  -d '{"author":"Олена","rating":5,"text":""}'
+```
+```
+HTTP/1.1 400
+```
+```json
+{"timestamp":"2026-12-09T06:56:18.843+00:00","status":400,"error":"Bad Request","message":"Validation failed for object='reviewRequest'. Error count: 1","errors":[{"objectName":"reviewRequest","field":"text","rejectedValue":"","codes":["NotBlank.reviewRequest.text","NotBlank.text","NotBlank.java.lang.String","NotBlank"],"arguments":[{"codes":["reviewRequest.text","text"],"arguments":null,"defaultMessage":"text","code":"text"}],"defaultMessage":"текст відгуку обов'язковий","bindingFailure":false,"code":"NotBlank"}],"path":"/api/games/1/reviews"}
+```
+
+Оцінка поза 1–5 — так само `400`, із повідомленням `"оцінка має бути від 1 до 5"`:
+
+```bash
+curl -X POST http://localhost:8080/api/games/1/reviews -H "Content-Type: application/json" \
+  -d '{"author":"Олена","rating":7,"text":"Гарна"}'
+```
+
+> Це стандартне тіло помилки Spring Boot; `errors` у ньому з'являється завдяки
+> `server.error.include-binding-errors: always`. Єдиного `ErrorResponse` з 1.5 у цій гілці немає
+> (модуль 2 починається з 1.2).
+
+### Відповідь на відгук: вкладений документ
+
+```bash
+curl -i -X POST http://localhost:8080/api/reviews/6b18fb8b72bc4c2c206bdae7/replies -H "Content-Type: application/json" \
+  -d '{"author":"Петро","text":"Згоден, утрьох найкраще"}'
+```
+```
+HTTP/1.1 201
+```
+```json
+{"id":"6b18fb8b72bc4c2c206bdae7","gameId":1,"author":"Олена","rating":5,"text":"Грали втрьох, ідеально на вечір","playersCount":3,"tags":["з дітьми","швидка"],"createdAt":"2026-12-09T06:56:11.554Z","replies":[{"author":"Петро","text":"Згоден, утрьох найкраще","createdAt":"2026-12-09T06:56:18.899Z"}]}
+```
+
+### Запит за вкладеним полем: відгуки, де відповідав Петро
+
+Похідний метод `findByRepliesAuthor("Петро")`, тобто запит `{"replies.author": "Петро"}`.
+
+```bash
+curl -G http://localhost:8080/api/reviews --data-urlencode "replyAuthor=Петро"
+```
+```json
+[{"id":"6b18fb8b72bc4c2c206bdae7","gameId":1,"author":"Олена","rating":5,"text":"Грали втрьох, ідеально на вечір","playersCount":3,"tags":["з дітьми","швидка"],"createdAt":"2026-12-09T06:56:11.554Z","replies":[{"author":"Петро","text":"Згоден, утрьох найкраще","createdAt":"2026-12-09T06:56:18.899Z"}]}]
+```
+
+### Як документ лежить у самій MongoDB
+
+```bash
+docker exec boardgames-2-6-mongo mongosh --quiet boardgames --eval 'db.reviews.find({_id: ObjectId("6b18fb8b72bc4c2c206bdae7")})'
+```
+```js
+[
+  {
+    _id: ObjectId('6b18fb8b72bc4c2c206bdae7'),
+    gameId: Long('1'),
+    author: 'Олена',
+    rating: 5,
+    text: 'Грали втрьох, ідеально на вечір',
+    playersCount: 3,
+    tags: [ 'з дітьми', 'швидка' ],
+    createdAt: ISODate('2026-12-09T06:56:11.554Z'),
+    replies: [
+      {
+        author: 'Петро',
+        text: 'Згоден, утрьох найкраще',
+        createdAt: ISODate('2026-12-09T06:56:18.899Z')
+      }
+    ],
+    _class: 'com.ua.boardgames.domain.Review'
+  }
+]
+```
+
+Відповідь лежить усередині відгуку, без окремої колекції. `_class` дописує Spring Data, щоб при
+читанні знати, в який клас мапити документ.
+
+Індекси: `_id` є завжди, а `gameId` створено з `@Indexed`. Вибірка відгуків гри йде через індекс
+(`IXSCAN`). Запит за `replies.author` індексу не має й перебирає колекцію (`COLLSCAN`):
+
+```bash
+docker exec boardgames-2-6-mongo mongosh --quiet boardgames --eval 'db.reviews.getIndexes()'
+```
+```js
+[
+  { v: 2, key: { _id: 1 }, name: '_id_' },
+  { v: 2, key: { gameId: 1 }, name: 'gameId' }
+]
+```
+```bash
+docker exec boardgames-2-6-mongo mongosh --quiet boardgames \
+  --eval 'db.reviews.find({gameId: 1}).explain().queryPlanner.winningPlan.inputStage.stage'
+# IXSCAN
+docker exec boardgames-2-6-mongo mongosh --quiet boardgames \
+  --eval 'db.reviews.find({"replies.author": "Петро"}).explain().queryPlanner.winningPlan.stage'
+# COLLSCAN
+```
+
+### Видалити відгук: 204, потім 404
+
+```bash
+curl -i -X DELETE http://localhost:8080/api/reviews/6b18fb8b72bc4c2c206bdae8    # HTTP/1.1 204
+curl -i -X DELETE http://localhost:8080/api/reviews/6b18fb8b72bc4c2c206bdae8    # HTTP/1.1 404
+curl http://localhost:8080/api/games/1/reviews                                  # лишився лише відгук Олени
+```
+
+### Видалення гри прибирає її відгуки з MongoDB
+
+Створюємо гру (id 26) і два відгуки до неї, потім видаляємо гру. Після коміту видалення в
+PostgreSQL `ReviewCleanupListener` видаляє її відгуки з Mongo.
+
+```bash
+curl -X POST http://localhost:8080/api/games -H "Content-Type: application/json" \
+  -d '{"title":"Тестова гра","publisher":"Ігромаг","genre":"Сімейна","price":500,"minPlayers":2,"maxPlayers":4,"playTimeMinutes":20,"minAge":6,"coverUrl":"/covers/test.jpg","description":"Для демонстрації"}'
+# {"id":26, ...}
+curl -X POST http://localhost:8080/api/games/26/reviews -H "Content-Type: application/json" -d '{"author":"Олена","rating":3,"text":"Перший"}'   # 201
+curl -X POST http://localhost:8080/api/games/26/reviews -H "Content-Type: application/json" -d '{"author":"Іван","rating":2,"text":"Другий"}'     # 201
+
+docker exec boardgames-2-6-mongo mongosh --quiet boardgames --eval 'db.reviews.countDocuments({gameId: 26})'
+# 2
+curl -i -X DELETE http://localhost:8080/api/games/26
+# HTTP/1.1 204
+docker exec boardgames-2-6-mongo mongosh --quiet boardgames --eval 'db.reviews.countDocuments({gameId: 26})'
+# 0
+docker exec boardgames-2-6-mongo mongosh --quiet boardgames --eval 'db.reviews.countDocuments()'
+# 2     ← відгуки інших ігор (Олена до гри 1, Марія до гри 2) на місці
+```
+
+### Профіль `inmemory`: відгуків немає
+
+Під профілем `inmemory` автоконфігурацію MongoDB вимкнено, а `ReviewController` позначено
+`@Profile("!inmemory")`. Застосунок стартує без жодної БД, ігри працюють, відгуки ні:
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.profiles=inmemory
+curl -i http://localhost:8080/api/games/1/reviews      # HTTP/1.1 404 (такого ендпоінта немає)
 ```

@@ -10,6 +10,8 @@ import com.ua.boardgames.web.dto.BoardGameRequest;
 import com.ua.boardgames.web.dto.GenreCountDto;
 import com.ua.boardgames.web.dto.PageDto;
 import com.ua.boardgames.web.dto.QuickGameDto;
+import com.ua.boardgames.event.BoardGameDeletedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -34,10 +36,13 @@ public class BoardGameServiceImpl implements BoardGameService {
 
     private final BoardGameRepository repository;
     private final BoardGameMapper mapper;
+    private final ApplicationEventPublisher events;
 
-    public BoardGameServiceImpl(BoardGameRepository repository, BoardGameMapper mapper) {
+    public BoardGameServiceImpl(BoardGameRepository repository, BoardGameMapper mapper,
+                                ApplicationEventPublisher events) {
         this.repository = repository;
         this.mapper = mapper;
+        this.events = events;
     }
 
     @Override
@@ -115,6 +120,8 @@ public class BoardGameServiceImpl implements BoardGameService {
         if (!repository.deleteById(id)) {
             throw new BoardGameNotFoundException(id);
         }
+        // 2.6: відгуки гри лежать у MongoDB. Слухач прибере їх після коміту цієї транзакції.
+        events.publishEvent(new BoardGameDeletedEvent(id));
     }
 
     private BoardGame getExisting(Long id) {

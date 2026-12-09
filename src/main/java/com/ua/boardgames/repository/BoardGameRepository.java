@@ -48,6 +48,9 @@ public interface BoardGameRepository {
 
     Optional<BoardGame> findById(Long id);
 
+    /** Чи є гра з таким id. Дешевше за findById: сутність не вантажиться. */
+    boolean existsById(Long id);
+
     BoardGame save(BoardGame game);
 
     /**

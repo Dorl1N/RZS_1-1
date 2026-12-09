@@ -12,6 +12,13 @@ spring:
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.yaml
 
+  # MongoDB із docker-compose.yml: тут лежать відгуки до ігор (колекція reviews).
+  data:
+    mongodb:
+      uri: ${SPRING_DATA_MONGODB_URI:mongodb://localhost:27017/boardgames}
+      # Створювати індекси, оголошені в @Indexed (за замовчуванням вимкнено)
+      auto-index-creation: true
+
   jpa:
     hibernate:
       # Hibernate НЕ створює таблиці, а лише перевіряє, що вони збігаються з @Entity.
@@ -21,3 +28,7 @@ spring:
 
 server:
   port: 8080
+  error:
+    # Показувати в тілі 400 причини валідації (як у 1.3), а не лише «Bad Request»
+    include-binding-errors: always
+    include-message: always

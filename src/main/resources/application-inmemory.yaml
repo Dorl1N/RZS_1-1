@@ -2,7 +2,7 @@
 # Запуск: ./mvnw spring-boot:run -Dspring-boot.run.profiles=inmemory
 #
 # Вимикаємо автоконфігурацію БД, інакше Spring шукав би datasource, запускав Liquibase
-# і створював JPA-репозиторій. Сервіс і контролер при цьому ті самі — змінюється лише
+# і створював JPA-репозиторій (а з 2.6 ще й клієнт MongoDB). Сервіс і контролер при цьому ті самі — змінюється лише
 # реалізація BoardGameRepository (DIP).
 spring:
   autoconfigure:
@@ -10,3 +10,8 @@ spring:
       - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
       - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
       - org.springframework.boot.autoconfigure.liquibase.LiquibaseAutoConfiguration
+      # 2.6: відгуки живуть у MongoDB, тож без БД їх немає. Контролера й сервісу відгуків під
+      # цим профілем також немає (@Profile("!inmemory")).
+      - org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoRepositoriesAutoConfiguration

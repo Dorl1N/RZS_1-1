@@ -106,6 +106,11 @@ public class JpaBoardGameRepositoryAdapter implements BoardGameRepository {
     }
 
     @Override
+    public boolean existsById(Long id) {
+        return jpa.existsById(id);
+    }
+
+    @Override
     public boolean deleteById(Long id) {
         if (!jpa.existsById(id)) {
             return false;

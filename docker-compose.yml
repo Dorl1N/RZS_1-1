@@ -1,15 +1,15 @@
-# PostgreSQL для магазину настільних ігор (практичне 2.5).
+# Бази магазину настільних ігор (практичне 2.6): PostgreSQL (ігри) + MongoDB (відгуки).
 # Запуск:   docker compose up -d
-# Зупинка:  docker compose down        (том лишається — дані зберігаються)
-# Скинути:  docker compose down -v     (видалити том разом із даними)
+# Зупинка:  docker compose down        (томи лишаються — дані зберігаються)
+# Скинути:  docker compose down -v     (видалити томи разом із даними)
 #
-# Порт на хості — 5433, щоб не конфліктувати з іншим Postgres на стандартному 5432
-# (наприклад, з еталонним amazonua-postgres викладача). БД із проєкту 2.3 використовує той
-# самий порт, тож перед запуском цієї зупиніть ту: docker compose down у RZS_2-3.
+# Порт Postgres на хості — 5433, щоб не конфліктувати з іншим Postgres на стандартному 5432
+# (наприклад, з еталонним amazonua-postgres викладача). БД проєктів 2.3 і 2.5 займають той
+# самий порт, тож перед запуском цієї зупиніть ту: docker compose down у її теці.
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: boardgames-2-5-postgres
+    container_name: boardgames-2-6-postgres
     environment:
       POSTGRES_DB: boardgames
       POSTGRES_USER: boardgames
@@ -25,5 +25,19 @@ services:
       timeout: 3s
       retries: 10
 
+  mongo:
+    image: mongo:7
+    container_name: boardgames-2-6-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - boardgames-mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   boardgames-pgdata:
+  boardgames-mongodata:

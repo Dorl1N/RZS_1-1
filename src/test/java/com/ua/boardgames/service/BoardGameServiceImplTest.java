@@ -12,6 +12,8 @@ import com.ua.boardgames.web.dto.GenreCountDto;
 import com.ua.boardgames.web.dto.PageDto;
 import com.ua.boardgames.web.dto.QuickGameDto;
 import org.junit.jupiter.api.Test;
+import com.ua.boardgames.event.BoardGameDeletedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -38,7 +40,8 @@ class BoardGameServiceImplTest {
 
     private final BoardGameRepository repository = mock(BoardGameRepository.class);
     private final BoardGameMapper mapper = new BoardGameMapper();
-    private final BoardGameService service = new BoardGameServiceImpl(repository, mapper);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final BoardGameService service = new BoardGameServiceImpl(repository, mapper, events);
 
     private BoardGame sampleGame() {
         return new BoardGame(1L, "Каркасон", new Publisher("Hans im Glück"), "Сімейна",
@@ -152,6 +155,8 @@ class BoardGameServiceImplTest {
         service.delete(2L);
 
         verify(repository).deleteById(2L);
+        // 2.6: відгуки гри в Mongo прибере слухач події
+        verify(events).publishEvent(new BoardGameDeletedEvent(2L));
     }
 
     @Test
@@ -160,6 +165,8 @@ class BoardGameServiceImplTest {
 
         assertThatThrownBy(() -> service.delete(999L))
                 .isInstanceOf(BoardGameNotFoundException.class);
+        // гри не було, то й чистити нічого
+        verify(events, never()).publishEvent(any(Object.class));
     }
 
     // --- 2.3: пагінація, view, функція ---
